@@ -42,14 +42,15 @@ jobs:
       run: |
         pip install --upgrade pip
         pip install . pytest pytest-cov pylint   # non-editable: catches packaging mistakes
-        # the tests of the other modules use the assert and tape modules, which are in
+        # the tests of the other modules use the assert, climate, and tape modules, which are in
         # their own distributions; --no-deps keeps the arras just installed from this checkout
         pip install --no-deps "arras-assert @ git+https://github.com/arras-energy/arras-assert" \
+          "arras-climate @ git+https://github.com/arras-energy/arras-climate" \
           "arras-tape @ git+https://github.com/arras-energy/arras-tape"
 
     - name: Analyse code
       run: |
-        pylint --fail-under 0 src/arras/*.py src/climate/*.py src/pypower/*.py src/powerflow/*.py src/generators/*.py src/commercial/*.py src/residential/*.py
+        pylint --fail-under 0 src/arras/*.py src/pypower/*.py src/powerflow/*.py src/generators/*.py src/commercial/*.py src/residential/*.py
 
     - name: Run tests
       # coverage settings are in pyproject.toml ([tool.coverage.*]); informational only

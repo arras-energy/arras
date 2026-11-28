@@ -52,9 +52,8 @@ gridlabd modules in Python
 --------------------------
 Python packages implement some gridlabd modules. A model loads one with
 GLM `module NAME;` (`arras.model.Model.load_module()` finds it as an
-`arras.modules` entry point). The `climate`, `tape`, `pypower`,
-`powerflow`, `generators`, `commercial`, and `residential` packages are
-installed with `arras`. Other modules are in their own distributions,
+`arras.modules` entry point). The `pypower`, `powerflow`, `generators`,
+`commercial`, and `residential` packages are installed with `arras`. Other modules are in their own distributions,
 named `arras-NAME`, in the repositories `arras-energy/arras-NAME`; when a
 model loads a module that no installed package provides,
 `arras.model.install_module()` installs its distribution with `pip` if the
@@ -65,6 +64,16 @@ repository exists (set `ARRAS_MODULE_INSTALL=0` to turn this off):
    `assert`, `double_assert`, `complex_assert`, `enum_assert`, and
    `int_assert` classes, whose objects stop a simulation when a property
    check fails
+-  `climate` (distribution `arras-climate`,
+   [documentation](https://arras-energy.github.io/arras-climate)): the
+   `climate`, `weather`, and `csv_reader` classes, whose objects give the
+   weather of a site from TMY2, TMY3, or CSV weather files, with the solar
+   position, the solar flux, and an optional cloud model
+-  `tape` (distribution `arras-tape`,
+   [documentation](https://arras-energy.github.io/arras-tape)): players,
+   shapers, recorders, collectors, histograms, and metrics collectors,
+   whose objects read values from files into a model and write property
+   values to files
 """
 
 import arras.exceptions as exception

@@ -53,7 +53,7 @@ jobs:
 
       - name: Create docs
         run: |
-          pdoc -o docs arras climate pypower powerflow generators commercial residential
+          pdoc -o docs arras pypower powerflow generators commercial residential
 
       - name: Add coverage report
         # coverage-report artifact of the Validation run that triggered this one,

@@ -10,13 +10,15 @@ From the repository root:
 
 The package must be installed (editable or not), because `Model` finds the
 module through the `arras.modules` entry point in `pyproject.toml`. The
+tests also load the `climate` and `tape` modules, so `arras-climate` and
+`arras-tape` must be installed (see `src/arras/_test/README.md`). The
 tests use no network and no credentials, and finish in about 30 seconds
 (12 of them for the year-long `test_solar_climate_default_playerval.glm`).
 
 `conftest.py` runs each test in an empty temporary folder with empty
 `arras.oclass.Class.registry` and `arras.module.Module.registry`, puts the
-`climate` test data folder (`src/climate/_test/data/`, which holds the
-Yakima TMY3 file) on `GLPATH`, ignores the `data` folder when collecting
+test data folder (`data/`, which holds the Yakima TMY3 file) on `GLPATH`,
+ignores the `data` folder when collecting
 tests, and provides `model()` and `run()` (GLM text after a clock and the
 modules), `errors()` and `warnings()` (a run's lines without their time
 stamps), and the `data` fixture (the ported autotests and their players
@@ -105,7 +107,8 @@ the values.
 test_generators_reference.py
 ----------------------------
 
-`solar` against gridlabd: the `climate` package's reference files
+`solar` against gridlabd: the reference files (`data/reference/`, copied
+from the `climate` package's tests in `arras-climate`)
 `solar_position.csv`, `solar_solpos.csv`, and `solar_ideal.csv` hold the
 `Insolation` that gridlabd `solar` objects (master 076e78a) recorded every
 15 minutes for two days with the Yakima weather (Liu-Jordan and SOLPOS

@@ -65,7 +65,7 @@ def run_file(name:str) -> Runner:
             m.read_glm(fh.read())
     finally:
         os.chdir(cwd)
-    tmy = os.path.join(DATA, "../../../climate/_test/data/WA-Yakima_Air_Terminal.tmy3")
+    tmy = os.path.join(DATA, "../../../generators/_test/data/WA-Yakima_Air_Terminal.tmy3")
     for name_, obj in m.objects.items():
         if obj.get("tmyfile"):
             obj["tmyfile"] = os.path.normpath(tmy)

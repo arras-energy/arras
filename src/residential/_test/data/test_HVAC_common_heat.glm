@@ -2,7 +2,7 @@
 // - timezone PST8PDT (PST+8PDT is not an arras timezone)
 // - the constant setpoint schedules are constant setpoints
 // - the 1 s recorders record every 5 min (the results are the same with 60 s steps)
-// - the tests read WA-Yakima_Air_Terminal.tmy3 from src/climate/_test/data
+// - the tests read WA-Yakima_Air_Terminal.tmy3 from src/generators/_test/data
 // - the meter is fed by a swing triplex_node through a 0.1 ft lossless triplex_line (arras meters measure the links that feed them)
 //This will test the accuracy of the HVAC energy use and temperature behavior
 //This test is an example of a common heating day
