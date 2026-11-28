@@ -231,6 +231,24 @@ The `generators` module is being ported the same way, starting with `solar` arra
 
 The array gets its insolation from a `climate` object, or from the model in player mode as here; the inverter converts the DC power with its efficiency (0.9 for `PWM` by default). Legacy inverters in `CONSTANT_PF` mode and four-quadrant inverters in `CONSTANT_PF` and `CONSTANT_PQ` modes are ported; the other modes, the other generators classes, and deltamode are to follow. See the [`generators` documentation](https://arras-energy.github.io/arras/generators.html) for the classes and the differences from gridlabd.
 
+The `commercial` module models commercial buildings: `office` (a single-zone office with an equivalent thermal parameter model, an HVAC thermostat with economizer and auxiliary heat, lights, plugs, an occupancy schedule, and autosized equipment), `multizone` (heat transfer between two offices), `ceus` (a building load built from California Commercial End-Use Survey loadshapes and a ZIP composition per end use, on a powerflow meter), and `parking` (lighting, ventilation, and EV chargers, on a powerflow load):
+
+```python
+>>> from arras import Model, Runner
+>>> m = Model()
+>>> m.read_glm("""
+... clock { timezone "UTC"; starttime "2020-01-01 00:00:00"; stoptime "2020-01-01 06:00:00"; }
+... module commercial { warn_control FALSE; }
+... object office { name hq; floor_area 4000 sf; air_temperature 60; schedule "0-6 0-23"; lights.capacity 10; lights.fraction 1; }
+... """)
+>>> Runner(model=m).returncode
+0
+>>> round(float(m.get_property("hq", "air_temperature")))     # heats on at 69 degF (setpoint 70, deadband 1)
+69
+```
+
+See the [`commercial` documentation](https://arras-energy.github.io/arras/commercial.html) for the classes and the differences from gridlabd.
+
 A distribution can provide other modules the same way, as an `arras.modules` entry point (see [`arras.model`](https://arras-energy.github.io/arras/arras/model.html)).
 
 ## Testing
@@ -241,7 +259,7 @@ pip install -e . pytest pytest-cov
 pytest --cov
 ```
 
-See `src/arras/_test/README.md`, `src/assert/_test/README.md`, `src/climate/_test/README.md`, `src/tape/_test/README.md`, `src/pypower/_test/README.md`, `src/powerflow/_test/README.md`, and `src/generators/_test/README.md` for what the tests check. The coverage report for `main` is published at https://arras-energy.github.io/arras/coverage/.
+See `src/arras/_test/README.md`, `src/assert/_test/README.md`, `src/climate/_test/README.md`, `src/tape/_test/README.md`, `src/pypower/_test/README.md`, `src/powerflow/_test/README.md`, `src/generators/_test/README.md`, and `src/commercial/_test/README.md` for what the tests check. The coverage report for `main` is published at https://arras-energy.github.io/arras/coverage/.
 
 ## Source Code Repositories
 
