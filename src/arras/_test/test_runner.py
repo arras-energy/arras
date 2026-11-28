@@ -159,8 +159,10 @@ def current(name, t):
     runner.warning("careful")
 
 GATE = threading.Event()
+ENTERED = threading.Event()
 
 def gated(name, t):
+    ENTERED.set()
     GATE.wait(5)
     return t + H
 
@@ -572,8 +574,10 @@ def test_background():
 
 def test_background_stop():
     GATE.clear()
+    ENTERED.clear()
     model = make('object thing { name "a"; on_sync "python:test_runner.gated"; }')
     runner = Runner(model=model, background=True)
+    assert ENTERED.wait(5) # stop during the first time step, not before it
     runner.stop()
     GATE.set()
     assert runner.wait(5) == exitcodes.RUNERR
