@@ -35,7 +35,7 @@ def fixture_data(tmp_path):
     """Copy the test data to the test's folder (the ported autotests write
     recorder files)"""
     for name in os.listdir(DATA):
-        if name.endswith((".glm", ".player")):
+        if name.endswith((".glm", ".player", ".csv")):
             shutil.copy(os.path.join(DATA, name), tmp_path)
     return tmp_path
 

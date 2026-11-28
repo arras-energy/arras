@@ -14,12 +14,23 @@ gridlabd autotests of the `generators` module, from
 | `test_4quad_inv_modes_PF_PQ_multipoint_efficiency.glm` | autotest | the same with the Xantrex multipoint curve and a solar array on the `CONSTANT_PF` inverter (`..._multi_efficiency.player`) |
 | `test_solar_climate_default_playerval.glm` | autotest | a year of a flat plate array driven by players of Yakima insolation, temperature, and wind (`Yakima_*.player`): `VA_Out` against `solar_playerval_VA_Out.player` within 0.05; and an array with the static weather: `Insolation` and `VA_Out` against constants |
 | `test_solar_parent_err.glm` | autotest | an array whose parent is a transformer fails at init |
+| `test_diesel_dg.glm` | autotest | a `CONSTANTPQ` diesel generator on IEEE 13 node 671: `brake_hp` against `diesel_brake_hp.player` within 0.1 |
+| `test_windturbine_NR.glm` | autotest | two wind turbines on IEEE 13 with the NR solver and `Standard_Weather.csv`: `power_out_real` against `windpower_assert.player` within 5000 W |
+| `test_windturbine_FBS.glm` | autotest | the same with the FBS solver (solved with NR in `arras`, DESIGN.md 12.4) |
+| `Standard_Weather.csv` | autotest folder, wind column divided by 0.44704 | the CSV weather of the windturbine tests |
 | `*.player` (the ten reference and input players) | autotest folder, unchanged | the values the asserts compare |
 | `test_4quad_*_pf_sched.player`, `*_output_power.player`, `*_output_var.player` | written by `port_autotests.py` | the hourly values of the autotests' schedules `pf_sched`, `output_power`, and `output_var` |
 | `port_autotests.py` | written for these tests | ports the autotests: `python3 port_autotests.py <gridlabd>/module/generators/autotest` |
 
 Changes made by `port_autotests.py`:
 
+- `timezone EST+5EDT` becomes `timezone "America/New_York"`;
+- the `wind_speed` column of `Standard_Weather.csv` is divided by 0.44704,
+  because `arras` climate converts CSV wind speeds from mph to m/s while
+  gridlabd copies the number (so the turbines see gridlabd's wind);
+- object names with spaces or `/` get `_` instead; `object CLASS:N`
+  becomes `object CLASS { name CLASS_N; ... }`, with references renamed;
+  `neutral_strands N.000` becomes `N`;
 - `timezone PST+8PDT` becomes `timezone "America/Los_Angeles"` and
   `timezone PST8` becomes `timezone "Etc/GMT+8"` (`arras` reads IANA zone
   names, decision 3.9);
@@ -46,5 +57,6 @@ The tests run with `GLPATH` set to `src/climate/_test/data/`, which holds
 Not ported: the autotests that need the CA-Chino weather file
 (`test_solar_tilt`, `test_solar_orientation`, `test_solar_shading`,
 `test_solar_output_efficiency`) or
-classes and modes not ported yet (`battery`, `diesel_dg`, `windturb_dg`,
-`central_dg_control`, load following, volt-VAr, voltage source).
+classes and modes not ported yet (`central_dg_control`, load following,
+volt-VAr, voltage source); and `test_fqm_constant_pq`, whose feeder does
+not converge in `arras` NR (#72) and whose meter is a child of a node (#65).
