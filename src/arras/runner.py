@@ -165,7 +165,12 @@ solvers of `Module.load(NAME)`, with `t` the clock:
   error line and counts as `TS_INVALID` (or false), as gridlabd's Python
   module does.
 
-The module stays in the registry after the run.
+The module stays in the registry after the run. When the model loads
+`NAME`, a module that no installed package provides is first installed
+from the repository `arras-energy/arras-NAME`, if it exists
+(`arras.model.install_module()`), and `NAME.py` is imported only if the
+installed package registers no solvers for the module; set
+`ARRAS_MODULE_INSTALL=0` to keep a local `NAME.py` in use.
 
 Object handlers reach the model and the run through `Runner.current()`, e.g.
 `Runner.current().model.get_property(name, "x")`, and add output lines with

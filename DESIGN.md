@@ -1,4 +1,4 @@
-# arras-energy/arras — package design (draft 3)
+# arras-energy/arras — package design (draft 4)
 
 Status: decisions recorded from the code as merged through #16, 2026-11-23;
 modules and solver dispatch (`arras.module`, #22) added 2026-11-23;
@@ -14,7 +14,8 @@ the `generators` module, first step: `inverter` and `solar` (group 13, #62), 202
 second step: `battery`, `windturb_dg`, and `diesel_dg` (13.9, #66), 2026-11-28;
 the `commercial` module (group 14, #63), 2026-11-27/28;
 the `residential` module, first step: `residential_enduse`, `house`, and `ZIPload` (group 15, #68), 2026-11-27;
-the other residential classes and `rbsa` (decisions 15.10 to 15.14, #68), 2026-11-28
+the other residential classes and `rbsa` (decisions 15.10 to 15.14, #68), 2026-11-28;
+modules in their own distributions installed on demand, the `assert` module moved to `arras-energy/arras-assert`, and the find subset moved to `arras._find` (decisions 1.13 to 1.15, 6.15, 6.17, group 8, #89), 2026-11-28
 
 ## Purpose
 
@@ -29,8 +30,12 @@ GridLAB-D. It provides:
   (`arras.model`), and modules with the solvers that keep the clock
   synchronized (`arras.module`); and
 - gridlabd modules implemented in Python, each a top-level package under
-  `src/` (`assert`, `climate`, `tape`, `pypower`, `powerflow`,
-  `generators`, `commercial`, and `residential`, decision groups 8 to 15).
+  `src/` (`climate`, `tape`, `pypower`, `powerflow`, `generators`,
+  `commercial`, and `residential`, decision groups 9 to 15), and the
+  installation of modules that are in their own distributions,
+  `arras-NAME` (1.14), the first being `assert` in
+  [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert)
+  (group 8).
 
 The Python model reads, checks, edits, and writes what gridlabd reads and
 writes, without running `gridlabd`. Users get the same values, text, and
@@ -56,8 +61,8 @@ writes.
 
 Reference version: gridlabd `master` at 076e78a (2026-08-16). Every
 "Differences from gridlabd" section in the module docstrings is stated
-against that commit; the `assert` package's are stated against that commit
-with the gridlabd `assert-fixes` branch (8.4).
+against that commit; the `assert` package's (now in `arras-assert`) are
+stated against that commit with the gridlabd `assert-fixes` branch (8.4).
 
 ## Decisions settled
 
@@ -84,7 +89,9 @@ PRs can cite "decision 4.3".
 | 1.10 | Python 3.12 only (`requires-python = "== 3.12.*"`). CI pins `ubuntu-24.04` and Python 3.12 and installs the package non-editable to catch packaging mistakes. |
 | 1.11 | Source layout is `src/arras/`; tests are in `src/arras/_test/` with their data in `src/arras/_test/data/` and a README for each. A gridlabd module package (1.13) follows the same layout in `src/NAME/` (`src/NAME/_test/`, `src/NAME/_test/data/`); its test file names do not repeat those of other packages, because the test folders are not packages. (Edited 2026-11-24, #49.) |
 | 1.12 | `arras` does not depend on gridlabd folders or files (`/usr/local/opt/gridlabd`, `GLD_*`, `GLTEMP`, `~/.gridlabd`, `/tmp/gridlabd-*`). `arras.folders` gives three folders: the package folder (`PACKAGEDIR`, where Python imports `arras` from) for files installed with `arras`; the user folder (`ARRAS_USERDIR`, else `~/.arras`, with `share`, `lib`, `include`, `var`, and `tmp` subfolders) for files installed at runtime and shared by all models; and the working folder for project files. Files are searched in the working folder, the user `share` folder, the folders listed in `GLPATH` (optional, separated by `;` or `os.pathsep`), then the package folder. No folder is created unless code asks for it. (2026-11-24, #47) |
-| 1.13 | A gridlabd module implemented in Python is a top-level package named for the module, in `src/NAME/`, installed with the `arras` distribution. It registers itself in the `arras.modules` entry point group (`[project.entry-points."arras.modules"]` in `pyproject.toml`) with a function `load(model)`, which `Model.load_module()` calls (6.15). The package registers the module in `Module.registry`, its classes in `Class.registry` with the properties gridlabd publishes, and its globals in the model. Object behavior comes from class event handlers `python:NAME.FUNCTION` (2.6), since the runner gives objects behavior only through handlers. A module name that is a Python keyword (`assert`) is imported with `importlib.import_module()`. Other distributions can provide modules the same way. (2026-11-24, #49) |
+| 1.13 | A gridlabd module implemented in Python is a top-level package named for the module, in `src/NAME/`, installed with the `arras` distribution, or in a distribution of its own (1.14). It registers itself in the `arras.modules` entry point group (`[project.entry-points."arras.modules"]` in `pyproject.toml`) with a function `load(model)`, which `Model.load_module()` calls (6.15). The package registers the module in `Module.registry`, its classes in `Class.registry` with the properties gridlabd publishes, and its globals in the model. Object behavior comes from class event handlers `python:NAME.FUNCTION` (2.6), since the runner gives objects behavior only through handlers. A module name that is a Python keyword (`assert`) is imported with `importlib.import_module()`. Other distributions can provide modules the same way. (2026-11-24, #49; edited 2026-11-28 for 1.14) |
+| 1.14 | A gridlabd module can be a distribution of its own, named `arras-NAME`, in the repository `arras-energy/arras-NAME`, with the top-level package `NAME` and the `arras.modules` entry point `NAME`, and with the same layout, design document, documentation, tests, CI, and coverage as `arras` (in `src/NAME/`, published at `https://arras-energy.github.io/arras-NAME`). It depends on `arras` (`arras @ git+https://github.com/arras-energy/arras`). When a model loads a module that no installed distribution provides, `arras` installs `arras-NAME` if the repository exists (6.17). `assert` is the first module moved to its own distribution, `arras-assert` (2026-11-28); its decisions moved with it (group 8). (2026-11-28, #89) |
+| 1.15 | The find-language subset that names objects by header values (formerly `assert._find`, 8.6) is `arras._find` (`find(model, spec)`, `FindError`), used by `tape` (10.8) and by `arras-assert`. It stays private (not in the documentation) until open question 6 decides whether it becomes public as part of `arras.model` and serves the `FIND` pseudo-global. (2026-11-28, #89) |
 
 ### 2. Command line and runner (`main`, `runner`, `exitcodes`, `exceptions`)
 
@@ -164,8 +171,9 @@ PRs can cite "decision 4.3".
 | 6.12 | A value that ends at a newline without `;` is refused. |
 | 6.13 | Time zone abbreviations (e.g. `PST`) in JSON globals that `Globals` cannot convert (3.9) leave the global at its default and log a warning. Object timestamps in that form are stored as given. |
 | 6.14 | Numbers written after unit conversion are rounded to 15 significant digits, so conversion errors such as `1500.0000000000002` do not appear. |
-| 6.15 | `Model.load_module(name)` first calls the `arras.modules` entry point named `name`, if an installed distribution provides one (1.13), on every load, so each model gets the module's globals; then it adds the module's registered classes, and calls `Model.module_loader` only when none are registered. An entry point that cannot be loaded, is not callable, or raises an `ArrasException` raises `ModelError`. (2026-11-24, #49) |
+| 6.15 | `Model.load_module(name)` first calls the `arras.modules` entry point named `name`, if an installed distribution provides one (1.13), on every load, so each model gets the module's globals; then it adds the module's registered classes, and calls `Model.module_loader` only when none are registered. An entry point that cannot be loaded, is not callable, or raises an `ArrasException` raises `ModelError`. When no distribution provides the entry point and no classes are registered for the module, `Model.module_installer` is called before the entry point is looked for again (6.17). (2026-11-24, #49; edited 2026-11-28) |
 | 6.16 | A `method` property given more than once in a GLM object block keeps every value, joined with `,`, as the `property` methods of the `tape` recorders, collectors, and multiplayers add each value to their list. `set_property()` replaces the value. (2026-11-24, #53) |
+| 6.17 | `Model.module_installer` is a hook like `Model.module_loader`, called as `module_installer(name)` and returning whether it installed a distribution; the default, `arras.model.install_module()`, looks for the repository `https://github.com/arras-energy/arras-NAME` (`MODULE_REPOSITORY`, replaced by the environment variable `ARRAS_MODULE_REPOSITORY`, a URL with `{name}`) with `git ls-remote` (no credential prompt, 60 s), and when it exists runs `python -m pip install "arras-NAME @ git+URL"` with the running Python (600 s), then invalidates the import caches. Names that are not identifiers are not looked for. Each name is looked for once per process. A repository not found, `git` missing, or no network gives `False` (the module then comes from `Model.module_loader` or a runner `NAME.py` file, 2.6); `pip` failing raises `ModelError`, and so does an installed distribution without the entry point. An install logs a warning, because it changes the Python environment. `ARRAS_MODULE_INSTALL=0` (or `no`, `false`, `off`) or `Model.module_installer = None` turns installs off; the tests turn them off (1.9). Repositories are looked for only under `arras-energy` by default, so `module NAME;` installs only code that project publishes. The installed `arras` satisfies the distribution's `arras @ git+...` dependency, so `pip` does not replace it. (2026-11-28, #89) |
 
 ### 7. Modules (`arras.module`)
 
@@ -182,18 +190,20 @@ PRs can cite "decision 4.3".
 | 7.9 | Random variables, schedules, loadshapes, transforms, and enduses are internal items: Python callables `sync(t1)` added with `Module.add_internal()` and kept in `Module.internals` in creation order (transforms with their `TRANSFORMSOURCE` bits, schedules with an `interpolated` flag). Their values, shapes, and transform arithmetic (including schedule skew) are the callables' job. |
 | 7.10 | `randomvarsyncall()`, `schedulesyncall()`, `loadshapesyncall()`, `transformsyncall()`, `endusesyncall()`, `heartbeatsyncall()`, and `internalsyncall()` reproduce the single-thread paths of the core functions: absolute-time minimum returned as a soft time for random variables and heartbeats, signed minimum for the others, the schedule and loadshape next-time caches (shared by the process, cleared by `Module.reset()`), the interpolated-schedule override, and `syncall_internals()`'s soft-event combination, `minimum_timestep` rounding, and the zero-terminated `earliest_timestamp()` list. Link and instance times, which `arras` does not model, are arguments. |
 
-### 8. The `assert` module (`src/assert/`, #49)
+### 8. The `assert` module (moved to `arras-energy/arras-assert`, 2026-11-28; was `src/assert/`, #49)
+
+The `assert` package and its decisions moved to its own distribution (1.14). The decision numbers are kept there, so citations of "decision 8.4" in this document and in the code of both repositories still name the same decision. The find-language subset of 8.6 stays in `arras` as `arras._find` (1.15).
 
 | # | Decision |
 |---|---|
-| 8.1 | The package reproduces gridlabd's `module/assert` (`init.cpp`, `assert.cpp`, `double_assert.cpp`, `complex_assert.cpp`, `enum_assert.cpp`, `int_assert.cpp`): the classes `assert`, `double_assert`, `complex_assert`, `enum_assert`, and `int_assert` in registration order, with the published property names, types, keywords (listed in reverse publication order, as gridlabd lists them), defaults (including `within` and `upper` defaulting to `0`, set by `g_assert::create()`), flags, descriptions, `PC_AUTOLOCK|PC_OBSERVER`, and `TRL_PROVEN`; and the `assert::message_flags` global (`INIT_MMF()`). One module per class (`g_assert.py`, `double_assert.py`, ...), each with one public class and the class's documentation; private helpers in `_common.py`, `_compare.py`, `_find.py`, `_base.py`. |
-| 8.2 | Each class has `on_init "python:assert.init"` and `on_commit "python:assert.commit"`, which dispatch on the object's class to the `init()` and `commit()` of the class's Python class. The state that the C++ objects keep in members that are not published (targets, the hold start time, `once_value`) is kept per model and object name, and dropped with the model. |
-| 8.3 | Messages reproduce the C++ text and routing: `gld_object::error()`, `warning()`, and `verbose()` prefix the object name and follow the object flags (`QUIET`, `WARNING`, `VERBOSE`), taken from the `flags` header and `assert::message_flags`; `gl_error()`, `gl_warning()`, and `gl_verbose()` do not. `init()` failures are written as `INIT_CATCHALL()` writes them. |
-| 8.4 | The `assert` class compares as the core does (`property_compare_basic_str()`, `property_compare_basic()`, `source/compare.cpp`, the `convert_to_*()` functions, and the `get_part` functions), with these core and module defects fixed in both code bases (2026-11-24; gridlabd branch `assert-fixes`): integers, enumerations, sets, and timestamps compare their full signed values (the core cast them to a 32-bit `int`, read `int16` as unsigned, and read `enumeration` as 64 bits); a `complex` without a part supports only `==` and `!=`, comparing both parts with `|x-value| <= |within|` (the core compared the real part only, also in `property_is_default()`); a conversion that returns 0 or less is an error (the core compared an uninitialized value when a conversion returned 0, e.g. an object name not found; `convert_to_timestamp_stub()` now reports `TS_INVALID`); `object` parts read the object referred to (`object_get_part()` read the reference's own address); `convert_to_complex()` applies a unit to a value without an imaginary part; `int_assert` stores `value` and `within` in `int32` members, reads targets by their type, refuses a negative `within`, computes in 64 bits, and prints `%lld`; `enum_assert` prints `%d`; the typed asserts name a missing parent `global` (they dereferenced it); `assert` messages no longer repeat the object name. `within` stays the tolerance of `==` and `!=` on real numbers, as documented. |
-| 8.5 | Where the C++ code and the documentation disagree, the documentation is corrected to the code (`assert.status` is `{ERROR=3, FALSE=2, TRUE=1, INIT=0, NONE=0}` with default `TRUE`; `int_assert.value` and `within` are `int32`), in the same gridlabd branch, so 1.3 has nothing to follow here. What `arras` cannot reproduce is listed under each module's Differences from gridlabd (1.4): message flags read at initialization, the `group` subset (8.6), and the separate `value`/`lower` and `within`/`upper` properties. |
-| 8.6 | `group` supports the header terms of gridlabd's find language (`class`, `isa`, `groupid`, `module`, `id`, `name`, `parent`, `rank` with `=`, `!=`, `<`, `>`, `<=`, `>=`, joined by `;`, `AND`, `and`); other terms make the group not valid. |
-| 8.7 | The tests port every gridlabd autotest in `module/assert/autotest/` to `src/assert/_test/data/`, with the changes listed in `src/assert/_test/README.md` (classes of the `powerflow`, `climate`, and `residential` modules declared in GLM, IANA time zones, `randomvar` refreshes replaced by a seeded Python handler). Files named `*_err.glm` must fail with `RUNERR`; the others must succeed. |
-| 8.8 | Deltamode update functions (`update_double_assert()`, `update_complex_assert()`, `update_enum_assert()`) and property notifications (`postnotify()`) are not modeled, because `arras` runs no deltamode and has no property notifications; the `once` logic runs the test again when `value` changes. |
+| 8.1 | Moved to [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert) `DESIGN.md`, decision 8.1 there (2026-11-28, 1.14). |
+| 8.2 | Moved to [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert) `DESIGN.md`, decision 8.2 there (2026-11-28, 1.14). |
+| 8.3 | Moved to [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert) `DESIGN.md`, decision 8.3 there (2026-11-28, 1.14). |
+| 8.4 | Moved to [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert) `DESIGN.md`, decision 8.4 there (2026-11-28, 1.14). |
+| 8.5 | Moved to [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert) `DESIGN.md`, decision 8.5 there (2026-11-28, 1.14). |
+| 8.6 | Moved to [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert) `DESIGN.md`, decision 8.6 there (2026-11-28, 1.14). |
+| 8.7 | Moved to [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert) `DESIGN.md`, decision 8.7 there (2026-11-28, 1.14). |
+| 8.8 | Moved to [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert) `DESIGN.md`, decision 8.8 there (2026-11-28, 1.14). |
 
 ## Conventions inherited
 
@@ -211,7 +221,9 @@ From the Eudoxys package guidelines
   Validation passes on `main`); Validation, Coverage, and Documentation
   badges in the README;
 - pinned runner and Python in CI;
-- one concern per PR, each PR referencing an approved issue.
+- one concern per PR, each PR referencing an approved issue;
+- module distributions of their own (`arras-NAME`, 1.14) follow these
+  same conventions and the departures below.
 
 Departures: the package uses a `src/` layout, and its documentation is
 published at https://arras-energy.github.io/arras rather than under
@@ -242,7 +254,7 @@ published at https://arras-energy.github.io/arras rather than under
 | 10.5 | Where gridlabd's behavior is undefined, the package defines it and lists it (1.4): shaper day 31 has no shape, a triplex line without a conductor uses its configuration's rating, multiplayer values that cannot be read are not written, and aggregates that divide by zero are `nan` or an infinity. |
 | 10.6 | Object error messages are written as `gl_error()` writes them and end the run with `RUNERR` without stopping it (`Runner.setexitcode()`, 2.14), as gridlabd's `output_error()` does; the `_err` autotests rely on it. Handlers return `TS_INVALID`, 0, or `False` only where the C++ code returns them. |
 | 10.7 | Not modeled: the `memory` and `plot` tape modes (other modes fail as gridlabd fails when it cannot find `tape_MODE`), deltamode (objects with the `DELTAMODE` flag behave as objects without it; the module's deltamode functions are not modeled), the module's `check()` function, and plots. Times that gridlabd takes from the process's time zone (shaper hours, `strftime_format`) use the model's time zone; the `FULL` header's date, user, and host come from the process, as in gridlabd. |
-| 10.8 | Classes that the violation recorder and metrics collectors read (powerflow, residential) are found by class name and read by property name, so they may come from gridlabd JSON or GLM stand-ins; group expressions use the find-language subset of `assert._find` (8.6, open question 6). |
+| 10.8 | Classes that the violation recorder and metrics collectors read (powerflow, residential) are found by class name and read by property name, so they may come from gridlabd JSON or GLM stand-ins; group expressions use the find-language subset `arras._find` (1.15, formerly `assert._find`, 8.6; open question 6). (Edited 2026-11-28.) |
 | 10.9 | The tests port every gridlabd autotest in `module/tape/autotest/` except the two deltamode tests, to `src/tape/_test/data/`, with the changes listed in `src/tape/_test/data/README.md` (GLM stand-ins for powerflow and residential classes, IANA time zones, `randomvar` refreshes replaced by a seeded Python handler, one-week runs for the random tests). gridlabd's own outputs in the autotest folder (`test_player_header_output.csv`, `test_multiplayer_record_*.csv`) are compared line for line. Without a gridlabd build in the session, the published properties were checked against the C++ source, not against `gridlabd --modhelp tape`. |
 
 ### 11. The `pypower` module (`src/pypower/`, #55)
@@ -364,22 +376,12 @@ src/arras/
   unitfile.txt     copy of gridlabd runtime/unitfile.txt
   model.py         Model(file, globals, strict), Object: models, GLM/JSON I/O
   module.py        Module(name, major, minor, **solvers): modules, solver dispatch
+  _find.py         find(model, spec), FindError: group (find) expressions (1.15)
   _test/           pytest tests, one test_<module>.py per module
     data/          gridlabd-written test inputs (case14.json)
 
-src/assert/        gridlabd assert module (decision group 8), entry point assert:load
-  __init__.py      package docs; load(model), classes(), init(name,t), commit(name,t)
-  g_assert.py      Assert: class assert
-  double_assert.py DoubleAssert: class double_assert
-  complex_assert.py ComplexAssert: class complex_assert
-  enum_assert.py   EnumAssert: class enum_assert
-  int_assert.py    IntAssert: class int_assert
-  _base.py         AssertClass: registration and helpers shared by the classes
-  _common.py       targets, value conversion, messages, per-object state
-  _compare.py      core property comparisons and parts
-  _find.py         group (find) expressions
-  _test/           pytest tests
-    data/          gridlabd assert autotests ported to arras
+# moved: src/assert/ is in arras-energy/arras-assert (distribution
+# arras-assert, decision group 8), installed by install_module() (6.17)
 
 src/climate/       gridlabd climate module (decision group 9), entry point climate:load
   __init__.py      package docs; load(model), classes(), init/presync/reader_init(name,t)
@@ -540,10 +542,6 @@ flowchart LR
   model --> oclass
   model --> units
   module --> oclass
-  assert --> model
-  assert --> module
-  assert --> oclass
-  assert --> runner
   climate --> folders
   climate --> model
   climate --> module
@@ -553,7 +551,7 @@ flowchart LR
   tape --> module
   tape --> oclass
   tape --> runner
-  tape --> assert
+  tape --> find
   pypower --> model
   pypower --> module
   pypower --> oclass
@@ -592,8 +590,11 @@ time of `tape._common`; it reads `climate` objects (`climate.climate.FLUX`)
 and asks `powerflow._common.isa()` about powerflow objects only when a
 model has them (dotted arrows).
 
-`model` reaches `assert`, `climate`, `tape`, `pypower`, `powerflow`, `generators`, `commercial`, and `residential` only through the `arras.modules` entry point
-(6.15), so `arras` does not import the module packages.
+`model` reaches `climate`, `tape`, `pypower`, `powerflow`, `generators`, `commercial`, and `residential` only through the `arras.modules` entry point
+(6.15), so `arras` does not import the module packages. `find` is `arras._find` (1.15).
+Modules in their own distributions (`assert`, in `arras-assert`) depend
+on `arras` the same way and are reached the same way, after
+`install_module()` installs them (6.17).
 
 ## Contracts
 
@@ -630,7 +631,7 @@ Each module is checked against these gridlabd files (`master` 076e78a):
 | `generators` | `module/generators/` (`init.cpp`, `generators.h`, `inverter.cpp`, `inverter.h`, `solar.cpp`, `solar.h`, `battery.cpp`, `battery.h`, `windturb_dg.cpp`, `windturb_dg.h`, `diesel_dg.cpp`, `diesel_dg.h`, `power_electronics.cpp`, `power_electronics.h`, and `autotest/`), `source/gridlabd.h` (`INIT_MMF()`, `INIT_CATCHALL()`, `SYNC_CATCHALL()`, `gld_object`), `complex.h` (comparison operators), `exec.cpp` and `object.cpp` (object clocks); `docs/Module/Generators.md` |
 | `commercial` | `module/commercial/` (`init.cpp`, `commercial.h`, `office.cpp`, `office.h`, `multizone.cpp`, `multizone.h`, `ceus.cpp`, `ceus.h`, `parking.cpp`, `parking.h`, `solvers.cpp`, `solvers.h`, `hvac.cpp`, and `autotest/`), `module/climate/climate.h` (compass points), `source/object.cpp` (`_object_sync()`, `set_rank()`, `object_set_dependent()`), `exec.cpp` (object clocks), `find.cpp`, `module.cpp` (class intrinsics), `gridlabd.h` (`gld_object`, catchall macros, `EXPORT_SYNC`), `complex.h`; `docs/Module/Commercial.md`, `docs/Module/Commercial/` |
 | `residential` | `module/residential/` (`init.cpp`, `residential.h`, `residential_enduse.cpp`, `residential_enduse.h`, `house_e.cpp`, `house_e.h`, `solvers.cpp`, each class's `.cpp` and `.h`, `autotest/`), `source/enduse.cpp`, `enduse.h`, `object.cpp` (`_object_sync()`), `solvers/etp.cpp`; `docs/Module/Residential/` |
-| `assert` | `module/assert/` (all files and `autotest/`), `source/gridlabd.h` (`INIT_MMF()`, `gld_object`, `gld_property`, `INIT_CATCHALL()`), `property.cpp`, `compare.cpp`, `convert.cpp`, `timestamp.cpp`, `object.cpp`, `enduse.cpp`, `random.cpp`, `find.cpp`; `docs/Module/Assert.md`, `docs/Module/Assert/` |
+| `_find` | `source/find.cpp` (`find_pgm_new()`, `expression()`) |
 
 ## Files and formats
 
@@ -645,8 +646,10 @@ Each module is checked against these gridlabd files (`master` 076e78a):
 
 | need | status |
 |---|---|
-| third-party packages | numpy and scipy, for the vendored PYPOWER of `pypower` (11.2), which `powerflow` also uses (12.3); `arras`, `assert`, `climate`, and `tape` use the standard library only, and `commercial` only the standard library and the other module packages |
+| third-party packages | numpy and scipy, for the vendored PYPOWER of `pypower` (11.2), which `powerflow` also uses (12.3); `arras`, `climate`, and `tape` use the standard library only, and `commercial` only the standard library and the other module packages |
 | `gridlabd` install | not needed (since #45); only gridlabd-written JSON for module classes |
+| `arras-assert` | the `assert` module (group 8), [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert); installed on demand (6.17); a test dependency of the module packages, installed by CI with `--no-deps` |
+| `git` and `pip` | needed only to install a module's distribution on demand (6.17) |
 
 ## Known issues to handle
 
@@ -661,8 +664,8 @@ Each module is checked against these gridlabd files (`master` 076e78a):
   (1.13) call `Module.load()` themselves.
 - `arras` writes object `clock` values with time zone abbreviations
   (`2001-01-01 00:00:00 PST`) that `Globals.timestamp_from_string()` does
-  not read back (#41); `assert` resolves the abbreviation against the
-  model's time zone.
+  not read back (#41); `assert` (`arras-assert`) resolves the abbreviation
+  against the model's time zone.
 - The GLM clock block does not read `timestamp` (gridlabd's other name for
   `starttime`), and object names may not contain spaces, which gridlabd
   accepts; the ported climate and tape autotests are changed for the
@@ -673,8 +676,17 @@ Each module is checked against these gridlabd files (`master` 076e78a):
   still declare GLM stand-ins for the tape classes they use, which they
   could now load with `module tape;`.
 - Only `tape` calls `Runner.setexitcode()` for its error messages (2.14);
-  the `assert` and `climate` packages fail runs only by their handler
-  results.
+  the `assert` (`arras-assert`) and `climate` packages fail runs only by
+  their handler results.
+- The tests of the module packages use the `assert` module, so they need
+  `arras-assert` installed (CI installs it from its `main` with
+  `--no-deps`). A change to `arras` that breaks `arras-assert` shows up in
+  the tests of both repositories; `arras-assert`'s CI installs `arras`
+  from `main`, so it tests a change to `arras` only after the merge.
+- A Python module file `NAME.py` (2.6) is used only when no repository
+  `arras-energy/arras-NAME` exists: otherwise loading module `NAME`
+  installs that distribution first (6.17). Users who keep such files can
+  set `ARRAS_MODULE_INSTALL=0`.
 - Models and scripts that set `GLD_*` or `GLTEMP` for gridlabd
   get no effect from them in `arras` (1.12): move shared files to the user
   `share` folder (or set `ARRAS_USERDIR`), or set the folder globals in the
@@ -725,10 +737,10 @@ Each module is checked against these gridlabd files (`master` 076e78a):
    look modules up in `Module.registry` by name.
 5. Should `background=True` also offer a separate process, for
    simulations whose handlers hold the GIL for long periods (2.9)?
-6. Should the find-expression subset in `assert._find` move to
-   `arras.model`, where it could also serve the `FIND` pseudo-global
-   (#34)? It stays in `assert` until then (8.6); `tape` imports it for
-   collector, shaper, histogram, and group recorder groups (10.8).
+6. Should the find-expression subset, now the private `arras._find`
+   (1.15, moved from `assert._find` on 2026-11-28), become public as part
+   of `arras.model`, where it could also serve the `FIND` pseudo-global
+   (#34)? `tape` (10.8) and `arras-assert` (8.6) import it.
 7. Should gridlabd's climate documentation be regenerated from the code
    (9.2), and the undefined behaviors of 9.4 be fixed in gridlabd, as
    was done for `assert` (8.4, 8.5)? Until then `arras` follows the code
@@ -741,7 +753,7 @@ Each module is checked against these gridlabd files (`master` 076e78a):
    by decision (2026-11-24), so gridlabd and `arras` give different files
    for those cases. Should gridlabd's tape documentation be completed to
    describe the `arras` behavior?
-10. Should `assert` and `climate` also call `Runner.setexitcode()` where
+10. Should `assert` (`arras-assert`) and `climate` also call `Runner.setexitcode()` where
     gridlabd writes an error and goes on (2.14), so that every module
     package ends a run with `RUNERR` after an error message as gridlabd
     does?

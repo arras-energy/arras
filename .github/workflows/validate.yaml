@@ -7,6 +7,7 @@ on:
     paths: &paths
       - "src/**"
       - "!**/*.md"
+      - "conftest.py"
       - "pyproject.toml"
       - "requirements.txt"
       - ".github/workflows/validate.yaml"
@@ -41,10 +42,13 @@ jobs:
       run: |
         pip install --upgrade pip
         pip install . pytest pytest-cov pylint   # non-editable: catches packaging mistakes
+        # the tests of the other modules use the assert module, which is in its own
+        # distribution; --no-deps keeps the arras just installed from this checkout
+        pip install --no-deps "arras-assert @ git+https://github.com/arras-energy/arras-assert"
 
     - name: Analyse code
       run: |
-        pylint --fail-under 0 src/arras/*.py src/assert/*.py src/climate/*.py src/tape/*.py src/pypower/*.py src/powerflow/*.py src/generators/*.py src/commercial/*.py src/residential/*.py
+        pylint --fail-under 0 src/arras/*.py src/climate/*.py src/tape/*.py src/pypower/*.py src/powerflow/*.py src/generators/*.py src/commercial/*.py src/residential/*.py
 
     - name: Run tests
       # coverage settings are in pyproject.toml ([tool.coverage.*]); informational only

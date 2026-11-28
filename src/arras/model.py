@@ -43,7 +43,10 @@ satisfy:
 2. Every object's class is registered in `arras.oclass.Class.registry` and
    listed in `classes`. Classes that modules provide come from a Python
    package that implements the module (an `arras.modules` entry point,
-   e.g. the `assert` package), from a gridlabd JSON file
+   e.g. the `climate` package, or the `assert` package of the
+   `arras-assert` distribution, which `install_module()` installs when a
+   model loads a module that no installed package provides), from a
+   gridlabd JSON file
    (`load_classes()`), from `Model.module_loader` when a GLM file loads a
    module, or from classes the user registered with
    `arras.oclass.Class`. Runtime classes come from GLM `class` blocks and
@@ -156,12 +159,22 @@ Caveats
 - `Model` is an independent Python model of a gridlabd model. It does not
   run `gridlabd` or load module libraries, so it does not know the classes
   that a module publishes until they are registered. Modules implemented
-  in Python (`arras.modules` entry points, such as the `assert` package)
+  in Python (`arras.modules` entry points, such as the `climate` package)
   register their classes when the model loads them. Register others by
   reading a JSON file that gridlabd wrote (`gridlabd -o FILE.json`, or
   `gridlabd --modhelp=json MODULE > FILE.json`) with `load_classes()` or
   `read_json()`, by assigning `Model.module_loader`, or with
   `arras.oclass.Class`.
+- Loading a module that no installed package provides and that has no
+  registered classes runs `git ls-remote` on the repository
+  `arras-energy/arras-NAME` (`MODULE_REPOSITORY`), and `pip install` when
+  it exists, so the first load of such a module may take a while and
+  needs the network; the module is then found in later runs without
+  either. This happens before `Model.module_loader` is called and before
+  the runner looks for a Python file `NAME.py` (`arras.runner`), so a
+  repository `arras-NAME` takes the place of a file `NAME.py`. Set the
+  environment variable `ARRAS_MODULE_INSTALL=0`, or `Model.module_installer`
+  to `None`, to turn this off.
 - Classes are registered in the shared `arras.oclass.Class.registry`.
   Classes stay registered when a model is deleted; call `Class.reset()` to
   start over. While a model holds objects of a class, `Class.numobjs` is
@@ -200,6 +213,10 @@ Differences from gridlabd (as of gridlabd master 076e78a, 2026-08-16)
 4. `#include` searches the folder of the including file, the working
    folder, the user `include` and `share` folders, the `GLPATH` folders,
    and the `arras` package folder (`arras.folders`).
+5. `module NAME;` installs the distribution `arras-NAME` when no
+   installed package provides the module and its repository exists
+   (`install_module()`); gridlabd looks for module libraries only in its
+   own folders.
 
 References
 ----------
@@ -217,11 +234,14 @@ References
 
 import os
 import re
+import sys
 import json
 import bisect
 import logging
 import datetime
+import importlib
 import importlib.metadata
+import subprocess
 from typing import Any, Callable, Iterable
 
 import arras.folders
@@ -299,6 +319,26 @@ MODULE_ENTRY_POINTS = "arras.modules"
 each entry point is named for the module and refers to a function called
 as `function(model)` when a model loads the module (`Model.load_module()`)"""
 
+MODULE_REPOSITORY = "https://github.com/arras-energy/arras-{name}"
+"""Git repository of the distribution `arras-NAME`, which provides module
+NAME when no installed distribution does (`install_module()`); the
+environment variable `ARRAS_MODULE_REPOSITORY` replaces it with another
+URL in which `{name}` stands for the module name"""
+
+MODULE_INSTALL = "ARRAS_MODULE_INSTALL"
+"""Environment variable that turns off `install_module()` when set to `0`,
+`no`, `false`, or `off`"""
+
+MODULE_INSTALL_TIMEOUT = 600
+"""Seconds that `install_module()` waits for `pip`; the repository search
+waits `MODULE_SEARCH_TIMEOUT` seconds"""
+
+MODULE_SEARCH_TIMEOUT = 60
+"""Seconds that `install_module()` waits for `git ls-remote`"""
+
+_MODULE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_installs: dict[str,bool|str] = {}
+
 class ModelError(ArrasException):
     """Model error"""
 
@@ -319,6 +359,69 @@ def module_entry_point(name:str) -> Callable|None:
             raise ModelError(f"module '{name}' entry point '{entry.value}' is not callable")
         return loader
     return None
+
+def install_module(name:str) -> bool:
+    """Install the distribution `arras-NAME` that provides module `name`
+
+    Looks for the repository `MODULE_REPOSITORY` (with `{name}` replaced by
+    `name`) with `git ls-remote`, and when it is found, installs it into
+    the running Python with `pip install "arras-NAME @ git+URL"`. Only
+    module names made of letters, digits, and `_`, not starting with a
+    digit, are looked for. Each name is looked for once per process: later
+    calls return the first result (or raise the first error again). An
+    `arras` that is already installed satisfies the distribution's
+    dependency on `arras`, so `pip` does not replace it.
+
+    Arguments
+    ---------
+    - `name`: module name
+
+    Returns
+    -------
+    - `bool`: `True` when the distribution was installed; `False` when
+      installs are turned off (`MODULE_INSTALL`), the name is not valid,
+      `git` is not available, or no repository was found (also when the
+      network cannot be reached)
+
+    Exceptions
+    ----------
+    - `ModelError`: the repository was found but `pip` failed
+    """
+    if name in _installs:
+        result = _installs[name]
+        if isinstance(result, str):
+            raise ModelError(result)
+        return result
+    if os.environ.get(MODULE_INSTALL, "").strip().lower() in ("0", "no", "false", "off") \
+            or _MODULE_NAME.fullmatch(name) is None:
+        return False
+    url = os.environ.get("ARRAS_MODULE_REPOSITORY", MODULE_REPOSITORY).replace("{name}", name)
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    try:
+        found = subprocess.run(["git", "ls-remote", "--exit-code", url, "HEAD"], env=env,
+            capture_output=True, text=True, timeout=MODULE_SEARCH_TIMEOUT, check=False).returncode == 0
+    except (OSError, subprocess.TimeoutExpired) as err:
+        _logger.debug("module '%s': cannot search %s (%s)", name, url, err)
+        found = False
+    if not found:
+        _logger.debug("module '%s': no repository %s", name, url)
+        _installs[name] = False
+        return False
+    _logger.warning("module '%s' is not installed; installing arras-%s from %s", name, name, url)
+    try:
+        result = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet",
+            f"arras-{name} @ git+{url}"], env=env, capture_output=True, text=True,
+            timeout=MODULE_INSTALL_TIMEOUT, check=False)
+        error = None if result.returncode == 0 else \
+            ((result.stderr.strip().splitlines() or ["pip failed"])[-1])
+    except (OSError, subprocess.TimeoutExpired) as err:
+        error = f"{type(err).__name__}: {err}"
+    if error is not None:
+        _installs[name] = f"module '{name}': cannot install arras-{name} from {url}: {error}"
+        raise ModelError(_installs[name])
+    importlib.invalidate_caches()
+    _installs[name] = True
+    return True
 
 def _fmt(value:float) -> str:
     """Text of a float rounded to 15 significant digits (so that unit
@@ -530,6 +633,13 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
     module that has no registered classes; returns gridlabd JSON (a dict or
     a file name) for `load_classes()`, or `None`"""
 
+    module_installer: Callable[[str],bool]|None = install_module
+    """Function called as `module_installer(name)` when a model loads a
+    module that no installed distribution provides and that has no
+    registered classes; returns `True` when it installed a distribution
+    that provides the module (default `install_module()`, which installs
+    `arras-NAME`; `None` installs nothing)"""
+
     _default_globals: dict[str,str|None]|None = None
 
     def __init__(self, file:str|None=None, globals:Globals|None=None, strict:bool=True): # pylint: disable=redefined-builtin
@@ -613,9 +723,14 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
         When an installed package provides the module as an `arras.modules`
         entry point (see `MODULE_ENTRY_POINTS`), the entry point is called
         with the model first; it registers the module's classes and
-        globals. Then the classes registered for the module are added to
-        `classes`. When none are registered and `Model.module_loader` is
-        set, its result is passed to `load_classes()`.
+        globals. When no installed package provides it and no classes are
+        registered for it, `Model.module_installer` is called first
+        (`install_module()` installs the distribution `arras-NAME` when its
+        repository is found), and the entry point is called if the
+        installed distribution provides it. Then the classes registered for
+        the module are added to `classes`. When none are registered and
+        `Model.module_loader` is set, its result is passed to
+        `load_classes()`.
 
         Arguments
         ---------
@@ -624,7 +739,9 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
 
         Exceptions
         ----------
-        - `ModelError`: the module's entry point cannot be loaded or fails
+        - `ModelError`: the module's entry point cannot be loaded or fails,
+          the module's distribution cannot be installed, or the installed
+          distribution does not provide the module
         """
         info = self.modules.setdefault(name, {"major": 0, "minor": 0})
         if major is not None:
@@ -632,6 +749,12 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
         if minor is not None:
             info["minor"] = int(minor)
         loader = module_entry_point(name)
+        if loader is None and Model.module_installer is not None \
+                and not any(oclass.module == name for oclass in Class.registry) \
+                and Model.module_installer(name): # pylint: disable=not-callable
+            loader = module_entry_point(name)
+            if loader is None:
+                raise ModelError(f"module '{name}': the distribution installed for it has no '{MODULE_ENTRY_POINTS}' entry point named '{name}'")
         if loader is not None:
             try:
                 loader(self)

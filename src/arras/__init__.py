@@ -50,13 +50,21 @@ Python API
 
 gridlabd modules in Python
 --------------------------
-Python packages installed with `arras` implement some gridlabd modules. A
-model loads one with GLM `module NAME;` (`arras.model.Model.load_module()`
-finds it as an `arras.modules` entry point):
+Python packages implement some gridlabd modules. A model loads one with
+GLM `module NAME;` (`arras.model.Model.load_module()` finds it as an
+`arras.modules` entry point). The `climate`, `tape`, `pypower`,
+`powerflow`, `generators`, `commercial`, and `residential` packages are
+installed with `arras`. Other modules are in their own distributions,
+named `arras-NAME`, in the repositories `arras-energy/arras-NAME`; when a
+model loads a module that no installed package provides,
+`arras.model.install_module()` installs its distribution with `pip` if the
+repository exists (set `ARRAS_MODULE_INSTALL=0` to turn this off):
 
--  `assert`: the `assert`, `double_assert`, `complex_assert`, `enum_assert`,
-   and `int_assert` classes, whose objects stop a simulation when a property
-   check fails (see `assert`)
+-  `assert` (distribution `arras-assert`,
+   [documentation](https://arras-energy.github.io/arras-assert)): the
+   `assert`, `double_assert`, `complex_assert`, `enum_assert`, and
+   `int_assert` classes, whose objects stop a simulation when a property
+   check fails
 """
 
 import arras.exceptions as exception

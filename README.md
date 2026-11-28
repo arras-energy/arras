@@ -108,7 +108,13 @@ See the [`arras.runner` documentation](https://arras-energy.github.io/arras/arra
 
 ## gridlabd modules in Python
 
-Some gridlabd modules are ported to Python packages that are installed with `arras`. A model loads one as gridlabd does, with `module NAME;`, and its objects work in `arras.Runner` simulations. The first is the `assert` module, whose objects check properties at each time step and stop the simulation when a check fails:
+Some gridlabd modules are ported to Python packages. A model loads one as gridlabd does, with `module NAME;`, and its objects work in `arras.Runner` simulations. Most are installed with `arras`; others are in their own distributions, named `arras-NAME`, in the repositories `arras-energy/arras-NAME`. When a model loads a module that no installed package provides, `arras` looks for the repository `arras-energy/arras-NAME` and, if it exists, installs it with `pip` into the running Python, so the first run that loads it needs the network (set `ARRAS_MODULE_INSTALL=0` to turn this off; see `arras.model.install_module()`). Users can also install a module's distribution ahead of time:
+
+```bash
+pip install "arras-assert @ git+https://github.com/arras-energy/arras-assert"
+```
+
+The first is the `assert` module (distribution `arras-assert`), whose objects check properties at each time step and stop the simulation when a check fails:
 
 ```python
 >>> from arras import Model, Runner
@@ -128,7 +134,7 @@ Some gridlabd modules are ported to Python packages that are installed with `arr
 0
 ```
 
-`assert` is a Python keyword, so the package is imported with `importlib.import_module("assert")`. See the [`assert` documentation](https://arras-energy.github.io/arras/assert.html) for its classes `assert`, `double_assert`, `complex_assert`, `enum_assert`, and `int_assert`, and the differences from gridlabd.
+`assert` is a Python keyword, so the package is imported with `importlib.import_module("assert")`. See the [`assert` documentation](https://arras-energy.github.io/arras-assert) for its classes `assert`, `double_assert`, `complex_assert`, `enum_assert`, and `int_assert`, and the differences from gridlabd.
 
 The `climate` module gives the weather of a site at each time step, read from a TMY2, TMY3, or CSV weather file, with the solar position, the solar flux on surfaces facing nine directions, the heat index, and an optional cloud model:
 
@@ -272,10 +278,13 @@ See the [`residential` documentation](https://arras-energy.github.io/arras/resid
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e . pytest pytest-cov
+pip install --no-deps "arras-assert @ git+https://github.com/arras-energy/arras-assert"
 pytest --cov
 ```
 
-See `src/arras/_test/README.md`, `src/assert/_test/README.md`, `src/climate/_test/README.md`, `src/tape/_test/README.md`, `src/pypower/_test/README.md`, `src/powerflow/_test/README.md`, `src/generators/_test/README.md`, `src/commercial/_test/README.md`, and `src/residential/_test/README.md` for what the tests check. The coverage report for `main` is published at https://arras-energy.github.io/arras/coverage/.
+The tests of the module packages use the `assert` module, so `arras-assert` is installed for them; `--no-deps` keeps the `arras` of the working copy. The tests install nothing themselves (`conftest.py` turns module installs off). The `assert` module's own tests are in [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert).
+
+See `src/arras/_test/README.md`, `src/climate/_test/README.md`, `src/tape/_test/README.md`, `src/pypower/_test/README.md`, `src/powerflow/_test/README.md`, `src/generators/_test/README.md`, `src/commercial/_test/README.md`, and `src/residential/_test/README.md` for what the tests check. The coverage report for `main` is published at https://arras-energy.github.io/arras/coverage/.
 
 ## Source Code Repositories
 
