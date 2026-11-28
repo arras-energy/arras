@@ -13,17 +13,18 @@ from arras.runner import Runner
 DATA = os.path.join(os.path.dirname(__file__), "data")
 """Test data folder"""
 
-CLIMATE_DATA = os.path.join(os.path.dirname(__file__), "..", "..", "climate", "_test", "data")
-"""The `climate` test data folder, which holds the Yakima TMY3 file"""
+WEATHER = "WA-Yakima_Air_Terminal.tmy3"
+"""The Yakima TMY3 file (in `DATA`, copied from `arras-climate`)"""
 
 collect_ignore = ["data"]
 
 @pytest.fixture(autouse=True)
 def reset(tmp_path, monkeypatch):
     """Start each test in an empty folder with empty class and module
-    registries, with the climate test data on `GLPATH`"""
+    registries, with the test data (which holds the Yakima TMY3 file) on
+    `GLPATH`"""
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("GLPATH", os.path.abspath(CLIMATE_DATA))
+    monkeypatch.setenv("GLPATH", os.path.abspath(DATA))
     Class.reset()
     Module.reset()
     yield

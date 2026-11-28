@@ -112,6 +112,7 @@ Some gridlabd modules are ported to Python packages. A model loads one as gridla
 
 ```bash
 pip install "arras-assert @ git+https://github.com/arras-energy/arras-assert"
+pip install "arras-climate @ git+https://github.com/arras-energy/arras-climate"
 pip install "arras-tape @ git+https://github.com/arras-energy/arras-tape"
 ```
 
@@ -137,7 +138,7 @@ The first is the `assert` module (distribution `arras-assert`), whose objects ch
 
 `assert` is a Python keyword, so the package is imported with `importlib.import_module("assert")`. See the [`assert` documentation](https://arras-energy.github.io/arras-assert) for its classes `assert`, `double_assert`, `complex_assert`, `enum_assert`, and `int_assert`, and the differences from gridlabd.
 
-The `climate` module gives the weather of a site at each time step, read from a TMY2, TMY3, or CSV weather file, with the solar position, the solar flux on surfaces facing nine directions, the heat index, and an optional cloud model:
+The `climate` module (distribution `arras-climate`) gives the weather of a site at each time step, read from a TMY2, TMY3, or CSV weather file, with the solar position, the solar flux on surfaces facing nine directions, the heat index, and an optional cloud model:
 
 ```python
 >>> from arras import Model, Runner
@@ -153,7 +154,7 @@ The `climate` module gives the weather of a site at each time step, read from a 
 '90'
 ```
 
-With `tmyfile ""` the model sets the weather; a file name is searched as given, then in the folders of the `climate::library_path` global. See the [`climate` documentation](https://arras-energy.github.io/arras/climate.html) for its classes `climate`, `weather`, and `csv_reader`, the class functions, and the differences from gridlabd.
+With `tmyfile ""` the model sets the weather; a file name is searched as given, then in the folders of the `climate::library_path` global. See the [`climate` documentation](https://arras-energy.github.io/arras-climate) for its classes `climate`, `weather`, and `csv_reader`, the class functions, and the differences from gridlabd.
 
 The `tape` module (distribution `arras-tape`) plays values from files into a model and records properties to files. The file `-` writes to the run's output:
 
@@ -280,13 +281,14 @@ See the [`residential` documentation](https://arras-energy.github.io/arras/resid
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e . pytest pytest-cov
 pip install --no-deps "arras-assert @ git+https://github.com/arras-energy/arras-assert" \
+    "arras-climate @ git+https://github.com/arras-energy/arras-climate" \
     "arras-tape @ git+https://github.com/arras-energy/arras-tape"
 pytest --cov
 ```
 
-The tests of the module packages use the `assert` and `tape` modules, so `arras-assert` and `arras-tape` are installed for them; `--no-deps` keeps the `arras` of the working copy. The tests install nothing themselves (`conftest.py` turns module installs off). The modules' own tests are in [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert) and [arras-energy/arras-tape](https://github.com/arras-energy/arras-tape).
+The tests of the module packages use the `assert`, `climate`, and `tape` modules, so `arras-assert`, `arras-climate`, and `arras-tape` are installed for them; `--no-deps` keeps the `arras` of the working copy. The tests install nothing themselves (`conftest.py` turns module installs off). The modules' own tests are in [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert), [arras-energy/arras-climate](https://github.com/arras-energy/arras-climate), and [arras-energy/arras-tape](https://github.com/arras-energy/arras-tape).
 
-See `src/arras/_test/README.md`, `src/climate/_test/README.md`, `src/pypower/_test/README.md`, `src/powerflow/_test/README.md`, `src/generators/_test/README.md`, `src/commercial/_test/README.md`, and `src/residential/_test/README.md` for what the tests check. The coverage report for `main` is published at https://arras-energy.github.io/arras/coverage/.
+See `src/arras/_test/README.md`, `src/pypower/_test/README.md`, `src/powerflow/_test/README.md`, `src/generators/_test/README.md`, `src/commercial/_test/README.md`, and `src/residential/_test/README.md` for what the tests check. The coverage report for `main` is published at https://arras-energy.github.io/arras/coverage/.
 
 ## Source Code Repositories
 

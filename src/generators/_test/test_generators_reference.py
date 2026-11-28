@@ -1,9 +1,9 @@
 """`solar` against values that gridlabd wrote
 
-The `climate` package's reference files `solar_position.csv`,
-`solar_solpos.csv`, and `solar_ideal.csv` (in
-`src/climate/_test/data/reference/`, made by its `make_reference.py` with a
-gridlabd build of master 076e78a) hold the `Insolation` that gridlabd
+The reference files `solar_position.csv`, `solar_solpos.csv`, and
+`solar_ideal.csv` (in `data/reference/`, copied from the `climate`
+package's tests in `arras-energy/arras-climate`, made by its
+`make_reference.py` with a gridlabd build of master 076e78a) hold the `Insolation` that gridlabd
 `solar` objects recorded every 15 minutes for two days with the Yakima
 weather. The same model, run with this package, records the same values.
 """
@@ -16,9 +16,9 @@ import pytest
 
 from arras.runner import Runner
 
-from conftest import CLIMATE_DATA
+from conftest import DATA, WEATHER
 
-REFERENCE = os.path.join(CLIMATE_DATA, "reference")
+REFERENCE = os.path.join(DATA, "reference")
 
 CASES = [
     ("solar_position", "orientation FIXED_AXIS; SOLAR_TILT_MODEL DEFAULT; orientation_azimuth 200;"),
@@ -46,7 +46,7 @@ def read(path:str) -> dict[str,float]:
 
 def test_insolation(tmp_path):
     """Every recorded insolation matches gridlabd's"""
-    shutil.copy(os.path.join(CLIMATE_DATA, "WA-Yakima_Air_Terminal.tmy3"), tmp_path)
+    shutil.copy(os.path.join(DATA, WEATHER), tmp_path)
     glm = """clock { timezone "America/Los_Angeles"; starttime '2006-05-01 00:00:00'; stoptime '2006-05-03 00:00:00'; }
 module tape;
 module powerflow { solver_method NR; default_maximum_voltage_error 1e-9; line_limits FALSE; };

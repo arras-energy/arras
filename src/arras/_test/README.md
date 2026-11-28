@@ -25,11 +25,12 @@ network and no credentials, and finish in about a second. The repository's
 `conftest.py` sets `arras.model.Model.module_installer` to `None` in every
 test, so loading a module that no installed package provides installs
 nothing (`test_module_install.py` tests the installer with stand-ins for
-`git` and `pip`). The tests of the module packages (`src/climate/_test`,
-...) need the `assert` and `tape` modules, from the `arras-assert` and
-`arras-tape` distributions:
+`git` and `pip`). The tests of the module packages (`src/pypower/_test`,
+...) need the `assert`, `climate`, and `tape` modules, from the
+`arras-assert`, `arras-climate`, and `arras-tape` distributions:
 
 	pip install --no-deps "arras-assert @ git+https://github.com/arras-energy/arras-assert" \
+	    "arras-climate @ git+https://github.com/arras-energy/arras-climate" \
 	    "arras-tape @ git+https://github.com/arras-energy/arras-tape"
 
 Tests that use

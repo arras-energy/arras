@@ -22,7 +22,7 @@ the `data` folder when collecting tests, and provides helpers (the
   optionally after `FEEDER`, a swing `triplex_node` feeding the triplex
   meter `meter` through a 0.1 ft lossless triplex line;
 - `run_file()`: a GLM file of `data/`, with the Yakima TMY3 file of
-  `src/climate/_test/data/` and the players of `data/`;
+  `src/generators/_test/data/` and the players of `data/`;
 - `errors()`, `warnings()`, `read_csv()`.
 
 test_residential_module.py

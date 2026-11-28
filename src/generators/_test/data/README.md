@@ -51,8 +51,26 @@ Changes made by `port_autotests.py`:
   meters measure the current through the links of their top node (a child
   meter would measure the whole node, including the triplex branch).
 
-The tests run with `GLPATH` set to `src/climate/_test/data/`, which holds
+The tests run with `GLPATH` set to this folder, which holds
 `WA-Yakima_Air_Terminal.tmy3`.
+
+Files copied from `arras-climate`
+---------------------------------
+
+The `climate` module moved to its own distribution,
+[arras-energy/arras-climate](https://github.com/arras-energy/arras-climate)
+(#93), with its tests and their data. The files that the tests of
+`generators`, `residential`, and `commercial` read were copied here
+unchanged from `src/climate/_test/data/` (`arras` commit b14ce00,
+2026-11-28):
+
+| File | Source | Size | Used by |
+| ---- | ------ | ---- | ------- |
+| `WA-Yakima_Air_Terminal.tmy3` | `arras-energy/gridlabd-weather`, `US/WA-Yakima_Air_Terminal.tmy3` (the file that `#weather get` downloads) | 1.7 MB | the autotests here (through `GLPATH`), `test_generators_solar.py`, `test_generators_windturb.py`, `test_generators_reference.py`; `src/residential/_test/conftest.py`; `src/commercial/_test/commercial_helpers.py` |
+| `reference/solar_position.csv`, `reference/solar_solpos.csv`, `reference/solar_ideal.csv` | written by gridlabd master 076e78a (`make_reference.py` in `arras-climate`, `src/climate/_test/data/reference/`): the `Insolation` of three `solar` objects every 15 minutes for two days with the Yakima weather | 6 kB each | `test_generators_reference.py` |
+
+The originals stay in `arras-climate`, whose tests also use them; update
+both copies together.
 
 Not ported: the autotests that need the CA-Chino weather file
 (`test_solar_tilt`, `test_solar_orientation`, `test_solar_shading`,

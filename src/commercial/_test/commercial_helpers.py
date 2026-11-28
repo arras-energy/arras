@@ -11,8 +11,8 @@ from arras.runner import Runner
 DATA = os.path.join(os.path.dirname(__file__), "data")
 """Test data folder (the ported gridlabd autotests and their files)"""
 
-TMY3 = os.path.join(os.path.dirname(__file__), "..", "..", "climate", "_test", "data", "WA-Yakima_Air_Terminal.tmy3")
-"""Weather file of the autotests, kept with the `climate` tests"""
+TMY3 = os.path.join(os.path.dirname(__file__), "..", "..", "generators", "_test", "data", "WA-Yakima_Air_Terminal.tmy3")
+"""Weather file of the autotests, kept with the `generators` tests"""
 
 def copy_data(folder:str) -> None:
     """Copy the test data and the weather file into `folder`"""
