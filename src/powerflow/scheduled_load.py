@@ -48,7 +48,7 @@ def source_property(model:Any, spec:str) -> tuple[str|None,str]|None:
 def source_value(model:Any, source:tuple[str|None,str], unit:str|None=None) -> float:
     """Value of a source, in `unit` when it is given (and the source has a
     unit)"""
-    from pypower._common import _units # pylint: disable=import-outside-toplevel
+    from arras._values import _units # pylint: disable=import-outside-toplevel
     obj, prop_ = source
     if obj is None:
         var = model.globals.find(prop_)
@@ -57,7 +57,7 @@ def source_value(model:Any, source:tuple[str|None,str], unit:str|None=None) -> f
         try:
             value = float(value)
         except (TypeError, ValueError):
-            from pypower._common import text_to_double # pylint: disable=import-outside-toplevel
+            from arras._values import text_to_double # pylint: disable=import-outside-toplevel
             return text_to_double(value, unit)
     else:
         value = get_double(model, obj, prop_)

@@ -7,8 +7,7 @@ that the module and each object keep between handler calls, object
 random number generators, and `Members`, which reads an object's
 published properties into Python attributes named as the C++ members and
 writes back the ones that changed. Property values are read and written
-with the helpers of `pypower._common`, which are not specific to the
-`pypower` module.
+with the helpers of `arras._values` (decision 1.18).
 """
 
 import math
@@ -20,7 +19,7 @@ from arras.exceptions import ArrasException
 from arras import exitcodes
 
 # pylint: disable=unused-import
-from pypower._common import (get_double, get_complex, get_int, get_text, set_double,
+from arras._values import (get_double, get_complex, get_int, get_text, set_double,
     set_complex, set_int, set_text, fmt, fmt_complex, text_to_double, text_to_complex, notation)
 
 MODULE = "residential"
@@ -184,7 +183,7 @@ class Messages:
     def debug(self, message:str) -> None:
         """`gld_object::debug()`: only for `DEBUG` objects"""
         if object_flags(self.model, self.name) & OF_DEBUG:
-            from pypower._common import gl_debug # pylint: disable=import-outside-toplevel
+            from arras._core import gl_debug # pylint: disable=import-outside-toplevel
             gl_debug(f"{self.name}: {message}")
 
 def msg(model:Any, name:str) -> Messages:

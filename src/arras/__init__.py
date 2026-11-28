@@ -52,8 +52,9 @@ gridlabd modules in Python
 --------------------------
 Python packages implement some gridlabd modules. A model loads one with
 GLM `module NAME;` (`arras.model.Model.load_module()` finds it as an
-`arras.modules` entry point). The `pypower`, `powerflow`, `generators`,
-`commercial`, and `residential` packages are installed with `arras`. Other modules are in their own distributions,
+`arras.modules` entry point). The `powerflow`, `generators`,
+`commercial`, and `residential` packages are installed with `arras`.
+Other modules are in their own distributions,
 named `arras-NAME`, in the repositories `arras-energy/arras-NAME`; when a
 model loads a module that no installed package provides,
 `arras.model.install_module()` installs its distribution with `pip` if the
@@ -69,6 +70,12 @@ repository exists (set `ARRAS_MODULE_INSTALL=0` to turn this off):
    `climate`, `weather`, and `csv_reader` classes, whose objects give the
    weather of a site from TMY2, TMY3, or CSV weather files, with the solar
    position, the solar flux, and an optional cloud model
+-  `pypower` (distribution `arras-pypower`,
+   [documentation](https://arras-energy.github.io/arras-pypower)): the
+   `bus`, `branch`, `dcline`, `gen`, `gencost`, `geodata`, `load`,
+   `powerplant`, `powerline`, `relay`, `scada`, `shunt`, `transformer`,
+   and `weather` classes, whose objects form a transmission network
+   solved by the vendored PYPOWER power flow or optimal power flow
 -  `tape` (distribution `arras-tape`,
    [documentation](https://arras-energy.github.io/arras-tape)): players,
    shapers, recorders, collectors, histograms, and metrics collectors,

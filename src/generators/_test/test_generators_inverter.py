@@ -6,7 +6,7 @@ import math
 import pytest
 
 from arras import exitcodes
-from pypower._common import get_double, get_complex
+from arras._values import get_double, get_complex
 
 from conftest import run, errors, warnings
 

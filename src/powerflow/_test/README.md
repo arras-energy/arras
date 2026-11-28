@@ -192,7 +192,8 @@ reference phase; swing voltages from sequence voltages, with the
 distribution power, current, and voltages against the link it feeds;
 the normal-node mode and the default warnings; the three-phase
 requirement; energy over two hours; a `pypower` load parent (voltage in,
-power, current, and impedance posted) and a nominal voltage mismatch;
+power, current, and impedance posted) and a nominal voltage mismatch
+(these two load `module pypower;`, so they need `arras-pypower`);
 a node parent.
 
 test_powerflow_motor.py

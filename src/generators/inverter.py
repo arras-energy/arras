@@ -95,7 +95,7 @@ Examples
     0
     >>> m.get_property("inv", "VA_Out")
     '15000.0+5000.0j'
-    >>> from pypower._common import get_complex
+    >>> from arras._values import get_complex
     >>> S = get_complex(m, "m1", "measured_power")
     >>> round(S.real), round(S.imag)
     (-15000, -5000)

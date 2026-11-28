@@ -8,8 +8,9 @@ local time as the gridlabd core writes and reads it (`gl_strtime()`,
 read and written as the core's `gl_get_value()` and `gl_set_value()` do it
 (decision 1.16).
 
-The `tape` module (`arras-tape`) uses all of it; `pypower`, `powerflow`,
-and `commercial` use the local time, timestamp parsing, and `Prop`. It was
+The `tape` module (`arras-tape`) uses all of it; `pypower`
+(`arras-pypower`), `powerflow`, and `commercial` use the local time,
+timestamp parsing, and `Prop`, and `residential` uses `gl_debug()`. It was
 `tape._common` until `tape` moved to its own distribution (#91), so that
 those packages do not depend on another distribution. It stays private
 (not in the documentation): its names and signatures are not promised to
@@ -76,6 +77,10 @@ def gl_warning(message:str) -> None:
 def gl_verbose(message:str) -> None:
     """`gl_verbose()`: a verbose line"""
     runner().verbose(message)
+
+def gl_debug(message:str) -> None:
+    """`gl_debug()`: a debug line (when the `debug` global is true)"""
+    runner()._debug(message) # pylint: disable=protected-access
 
 def gl_output(message:str) -> None:
     """`gl_output()`: an output line"""
