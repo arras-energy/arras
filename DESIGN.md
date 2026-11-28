@@ -10,8 +10,8 @@ the `climate` module (group 9, #51), 2026-11-24;
 the `tape` module, `Runner.setexitcode()`, and `method` properties in GLM (decisions 2.14, 6.16, group 10, #53), 2026-11-24;
 the `pypower` module and the vendored PYPOWER solver (group 11, #55), 2026-11-24;
 the `powerflow` module, first step: `powerflow_object`, `node`, `link`, `fuse`, `line`, the library classes, and the three-phase PYPOWER solver (group 12, #58), 2026-11-25/26;
-the `commercial` module (group 13, #63), 2026-11-27
-the `generators` module, first step: `inverter` and `solar` (group 13, #62), 2026-11-27
+the `generators` module, first step: `inverter` and `solar` (group 13, #62), 2026-11-27;
+the `commercial` module (group 14, #63), 2026-11-27/28
 
 ## Purpose
 
@@ -26,8 +26,8 @@ GridLAB-D. It provides:
   (`arras.model`), and modules with the solvers that keep the clock
   synchronized (`arras.module`); and
 - gridlabd modules implemented in Python, each a top-level package under
-  `src/` (`assert`, `climate`, `tape`, `pypower`, `powerflow`, and
-  `commercial`, decision groups 8 to 13).
+  `src/` (`assert`, `climate`, `tape`, `pypower`, `powerflow`,
+  `generators`, and `commercial`, decision groups 8 to 14).
 
 The Python model reads, checks, edits, and writes what gridlabd reads and
 writes, without running `gridlabd`. Users get the same values, text, and
@@ -296,33 +296,33 @@ published at https://arras-energy.github.io/arras rather than under
 | 12.9 | Not modeled in this step: deltamode, faults and reliability (`fault_check`, `restoration`), frequency measurement, GFA, DER violation tests, violation recording, `service_status`, link ratings and limit checks, the matrix dumps, the solver profiler, the external LU solver, and `solver_py`. Their globals and properties are published so that models that set them load. |
 | 12.10 | gridlabd's powerflow autotests all use classes that are not ported yet, so the tests use a stand-in line class registered by the tests (`test_line`, IEEE 13-node feeder configuration 601) and compare the node voltages of unbalanced feeders with an independent fixed-point solution of the nodal equations written in the tests (no PYPOWER). The autotests are to be ported with the classes they use. The `arras` model tests that use `powerflow` as the name of a stand-in module (`src/arras/_test/test_model.py`) do not call the package's entry point. |
 
-### 13. The `commercial` module (`src/commercial/`, #63)
+### 13. The `generators` module (`src/generators/`, #62)
 
 | # | Decision |
 |---|---|
-| 13.1 | The package ports gridlabd's `module/commercial` (2026-11-27): the classes `office`, `multizone`, `ceus`, and `parking`, in registration order, with their properties, units, keywords, the values their `create()` functions set (as property defaults), pass configurations, and readiness levels, and the globals of `init.cpp` and the `ceus` and `parking` constructors in creation order. gridlabd's `hvac` class is not ported: its source has no registration, so gridlabd does not publish it either. Behavior is in class event handlers (`commercial.init`, `precommit`, `presync`, `sync`), as for `powerflow` (12.2), with the C++ members that are not published kept in a per-model state (`commercial._common.object_state()`). |
-| 13.2 | `office` calls gridlabd's class `plc()` (the thermostat) at the start of its bottom-up sync handler, as gridlabd's core calls a class `plc()` before `sync` on the bottom-up pass when the object has no external PLC (`_object_sync()`); a thrown error writes `T_CATCHALL()`'s `plc_office` message, the sync still runs, and the step fails (`TS_INVALID`), as in the core. The office keeps its own clock (the time of its last bottom-up sync), as gridlabd sets an object's clock after its last pass, so the iterations of a time step do not advance its thermal state again (the runner sets objects' clocks only at commit). |
-| 13.3 | `office`'s occupancy schedule is read as the comment in `office.cpp` documents it (1.3: the comment is the only documentation; `docs/Module/Commercial/Office.md` is a stub): `DAYS HOURS` entries separated by `;`, each a comma-separated list of numbers, ranges `a-b` (both ends included), or `*`. Fixed and listed (1.4): gridlabd's parser reads numbers of two or more digits wrongly (`next += next*10+digit`), starts single numbers, lists, and `*` out of bounds, and carries an entry's days and hours into the next. Kept (1.2): the occupancy is the schedule's at the previous sync time (gridlabd's presync reads `t0`), `Qi` adds the kW heat gains as Btu/h (the `Qi` autotest checks it), `hvac.energy` adds the HVAC load at each sync without a time factor, `Qz` does not enter the thermal model, and the published totals and efficiencies that gridlabd never computes stay 0. |
-| 13.4 | `office`'s `glazing` (gridlabd: a 9-element array at the address of `glazing.horizontal`) is a `double` reconciled with `glazing.horizontal` at initialization in the order the object set them, as `powerflow` does for properties that share an address (12.17, 12.22). The office takes its outdoor temperature and nine solar fluxes from the first `climate` object, as gridlabd's static find list does (with its warning `house: N climates found, using first one defined`); gridlabd's `gl_set_dependent()` call there changes no rank (it raises the office to the climate's rank only when the climate's rank is higher, which its condition excludes), so it is not reproduced. |
-| 13.5 | `multizone` raises both offices' `rank` headers above its own at initialization (gridlabd `gl_set_rank()`, with their parents), so that it syncs before them on the bottom-up pass; the runner computes ranks after initialization, so header changes made by init handlers take effect. Kept (1.2): it subtracts `dQ*(t1-t0)` from one office and adds `dQ` to the other. Fixed and listed (1.4): an object whose zones are missing or not offices writes gridlabd's errors (the run ends with `RUNERR`) and does nothing (gridlabd dereferences the missing object). |
-| 13.6 | `ceus` follows `docs/Module/Commercial/CEUS.md` where its code disagrees (1.3), listed (1.4): a composition applies to its own end use (gridlabd's `add_component()` stores the file, so every composition applies to every end use and its sensitivities are added once per end use); the per-phase share divides the load by 3 once (gridlabd: twice), so real fractions summing to 1 give the loadshape's power; a sensitivity's variable is held in its domain whatever the slope's sign; the occupancy term `Oh` is accepted with gridlabd's `O`. |
-| 13.7 | `ceus` gives its parent meter the ZIP parts in the node's units at the meter's nominal voltage `Vn` (`power_X += Sp`, `current_X += conj(Si/Vn_X)` with the phase's nominal angle, `shunt_X += conj(Sz)/Vn^2`, the conventions of `powerflow.solver.Network.add_wye_load()`), and computes `total_power_X` with `|V_X|/Vn`. gridlabd adds the current part's power to `current_X`, `1/(Zr+jZi)` of the impedance part's power to `shunt_X` (`nan` without an impedance part), and uses the complex ratio `V_X/Vn`, which turns the powers of phases B and C; its own `total_power_X` formula treats the parts as powers, which the port follows. Kept: the object clears its parent's load accumulators in presync, as gridlabd does. Files and compositions (gridlabd: `filename` and `composition` load methods) are read at initialization from the `method` property values (6.16; repeated `composition` values are joined by `,`, which is how gridlabd's method splits them), so their errors fail the initialization (`INIERR`) instead of the load. Each file is read once per model. |
-| 13.8 | `parking` follows `docs/Module/Commercial/Parking.md` (1.3), listed (1.4): `solar_global` is converted to the unit of `nightlight_threshold` (W/m^2) before the comparison (gridlabd compares the numbers of W/sf and W/m^2), and without weather the lights are on from 6pm to 6am (gridlabd: until 7am). It writes the parent load's `base_power_X` in precommit, before the synchronization passes, as gridlabd does. |
-| 13.9 | The `commercial::default_nominal_voltage_A` ... `_C` globals are `char256` text (gridlabd: `complex`), as `powerflow`'s complex globals are (12.8). |
-| 13.10 | The tests port every gridlabd autotest in `module/commercial/autotest/` (38 GLM files) to `src/commercial/_test/data/`, with the changes listed in its `README.md`: IANA time zones placed before the clock times, `timestamp` renamed `starttime`, `#set stoptime` moved into the clock block (`arras` reads a `#set stoptime` value in UTC), GLM schedules replaced by players written by `make_players.py` (`arras` does not evaluate schedules, #29), the parking meter made the swing bus (`arras` powerflow needs one, 12.8), and the CEUS runs shortened to a month. `_err` tests must fail with gridlabd's message, the others must succeed, and the `_opt` tests (gridlabd does not check them; several assert values that gridlabd's own code does not give, and two do not load) are run without a check, except the economizer test, which passes. The parking run matches gridlabd's reference output (the autotest's CSV files) for every hour of 2020 when the threshold is set to the value gridlabd's comparison amounts to; the office's mass temperature follows the autotest's gridlabd values each second. |
+| 13.1 | The package reproduces gridlabd's `module/generators` class by class. The first step (2026-11-27) has the classes a photovoltaic system needs in event mode, `inverter` and `solar`, registered in that order (gridlabd registers twelve classes, `diesel_dg` first; the order is to match once all are ported; listed under Differences from gridlabd, 1.4), with the published property names, types, units, keywords (reverse publication order, 8.1), the defaults that the C++ `create()` functions set, descriptions, `PC_PRETOPDOWN|PC_BOTTOMUP|PC_POSTTOPDOWN|PC_AUTOLOCK`, and `TRL_PROOF`; and the module globals of `init.cpp` (`generators::message_flags`, `enable_subsecond_models`, `deltamode_timestep`). One module per class, private helpers in `_common.py`. Every published property is published, deltamode ones included, so that models that set them load. |
+| 13.2 | Each class has `on_init`, `on_presync`, `on_sync`, and `on_postsync` handlers `python:generators.EVENT`, which dispatch on the object's class. A `GL_THROW()` or `throw` in the C++ `init()` or a sync function becomes the message of `INIT_CATCHALL()` or `SYNC_CATCHALL()` (`init_CLASS(obj=ID;NAME): message`) and fails the object (`False`, `TS_INVALID`). The state that the C++ objects keep in unpublished members is kept per model and object name. An object waits (init result 2) for a generators parent or a climate `weather` object that has not been initialized; objects of other packages count as initialized. |
+| 13.3 | An inverter posts its output to its parent meter's accumulators the way gridlabd does it, by adding to the property values: currents (`current_A` ... `current_C`, or `current_12`) for the legacy types, powers (`power_A` ... `power_C`, or `power_12`) for four-quadrant, in the bottom-up pass, and removes them in the post-top-down pass. The `powerflow` module solves the network in its module `sync` solver after the objects' bottom-up pass (12.5), so each solution includes the outputs, as gridlabd's NR solver does when the swing node synchronizes; the values are written with 17 significant digits, so the parent's accumulators return to their values after each pass to the last bit that double arithmetic keeps. A `solar` object writes its output voltage and current to its inverter's `V_In` and `I_In`. |
+| 13.4 | gridlabd's `sync_solar()` and `sync_inverter()` set the object's clock after the bottom-up pass (`clockpass`), not at the commit; the clock that the classes read as `t0` is kept in the object state and moved the same way, so `solar`'s `FLATPLATE` temperature history skips the second time step and, with more than one pass in a time step, uses the current temperature instead of an average, as in gridlabd. |
+| 13.5 | gridlabd's arithmetic is kept where it changes results: a `complex` compared with a number compares its magnitude (`source/complex.h`), so a four-quadrant output's sign test and the multipoint thresholds use magnitudes; `TWO_PULSE` has the value of an unset type and becomes `PWM`; the static-weather insolation takes the cosine of the tilt angle in degrees as radians; `solar`'s `wind_speed` (mph) holds the climate's m/s value, which `FLATPLATE` converts from mph; `P_Out` (kW) holds watts; the battery power term (`power_A` ... `power_C`) is added to the four-quadrant efficiency-weighted input; C division and `acos()` give infinities and NaN. The base class losses of `power_electronics` are placeholders that return 0 in gridlabd, so the loss factors are 1. |
+| 13.6 | Not ported in this step, each failing at init with a message that names it: the four-quadrant modes `VOLT_VAR`, `VOLT_VAR_FREQ_PWR`, `LOAD_FOLLOWING`, `GROUP_LOAD_FOLLOWING`, and `VOLTAGE_SOURCE`, power-factor regulation (`pf_reg`), the IEEE 1547 checks, and deltamode with `generators::enable_subsecond_models` (an object with the `DELTAMODE` flag gets gridlabd's warnings otherwise). The legacy `CONSTANT_PQ`, `CONSTANT_V`, and `SUPPLY_DRIVEN` modes throw in the bottom-up pass, as in gridlabd ("not supported at this time"). The other classes are to follow (open question 13). |
+| 13.7 | Fixed or defined and listed (1.4): `VSI_Rfilter` and `VSI_Xfilter` are separate values (gridlabd publishes the `double` members as `complex`, so they overlap); a parent is in service unless its `service_status` is `OUT_OF_SERVICE` (gridlabd compares the stored value with 1, and `arras`'s `triplex_meter` keywords give `IN_SERVICE` another value); an `OFFLINE` legacy inverter clears the currents it posted (gridlabd keeps subtracting them from the parent at every pass). |
+| 13.8 | The gridlabd autotests that use these classes and the Yakima weather file (in `src/climate/_test/data/`, found through `GLPATH`) are ported to `src/generators/_test/data/` by `port_autotests.py`, with the schedules replaced by players and the four-quadrant tests' `const_pq_meter` connected by a link instead of being a child of node 645, since `arras` meters measure the current through the links of their top node (see Known issues). `solar` is also checked against the `Insolation` that gridlabd `solar` objects recorded for the climate reference files (`src/climate/_test/data/reference/`, made with a gridlabd build of master 076e78a). |
 
-### 14. The `generators` module (`src/generators/`, #62)
+### 14. The `commercial` module (`src/commercial/`, #63)
 
 | # | Decision |
 |---|---|
-| 14.1 | The package reproduces gridlabd's `module/generators` class by class. The first step (2026-11-27) has the classes a photovoltaic system needs in event mode, `inverter` and `solar`, registered in that order (gridlabd registers twelve classes, `diesel_dg` first; the order is to match once all are ported; listed under Differences from gridlabd, 1.4), with the published property names, types, units, keywords (reverse publication order, 8.1), the defaults that the C++ `create()` functions set, descriptions, `PC_PRETOPDOWN|PC_BOTTOMUP|PC_POSTTOPDOWN|PC_AUTOLOCK`, and `TRL_PROOF`; and the module globals of `init.cpp` (`generators::message_flags`, `enable_subsecond_models`, `deltamode_timestep`). One module per class, private helpers in `_common.py`. Every published property is published, deltamode ones included, so that models that set them load. |
-| 14.2 | Each class has `on_init`, `on_presync`, `on_sync`, and `on_postsync` handlers `python:generators.EVENT`, which dispatch on the object's class. A `GL_THROW()` or `throw` in the C++ `init()` or a sync function becomes the message of `INIT_CATCHALL()` or `SYNC_CATCHALL()` (`init_CLASS(obj=ID;NAME): message`) and fails the object (`False`, `TS_INVALID`). The state that the C++ objects keep in unpublished members is kept per model and object name. An object waits (init result 2) for a generators parent or a climate `weather` object that has not been initialized; objects of other packages count as initialized. |
-| 14.3 | An inverter posts its output to its parent meter's accumulators the way gridlabd does it, by adding to the property values: currents (`current_A` ... `current_C`, or `current_12`) for the legacy types, powers (`power_A` ... `power_C`, or `power_12`) for four-quadrant, in the bottom-up pass, and removes them in the post-top-down pass. The `powerflow` module solves the network in its module `sync` solver after the objects' bottom-up pass (12.5), so each solution includes the outputs, as gridlabd's NR solver does when the swing node synchronizes; the values are written with 17 significant digits, so the parent's accumulators return to their values after each pass to the last bit that double arithmetic keeps. A `solar` object writes its output voltage and current to its inverter's `V_In` and `I_In`. |
-| 14.4 | gridlabd's `sync_solar()` and `sync_inverter()` set the object's clock after the bottom-up pass (`clockpass`), not at the commit; the clock that the classes read as `t0` is kept in the object state and moved the same way, so `solar`'s `FLATPLATE` temperature history skips the second time step and, with more than one pass in a time step, uses the current temperature instead of an average, as in gridlabd. |
-| 14.5 | gridlabd's arithmetic is kept where it changes results: a `complex` compared with a number compares its magnitude (`source/complex.h`), so a four-quadrant output's sign test and the multipoint thresholds use magnitudes; `TWO_PULSE` has the value of an unset type and becomes `PWM`; the static-weather insolation takes the cosine of the tilt angle in degrees as radians; `solar`'s `wind_speed` (mph) holds the climate's m/s value, which `FLATPLATE` converts from mph; `P_Out` (kW) holds watts; the battery power term (`power_A` ... `power_C`) is added to the four-quadrant efficiency-weighted input; C division and `acos()` give infinities and NaN. The base class losses of `power_electronics` are placeholders that return 0 in gridlabd, so the loss factors are 1. |
-| 14.6 | Not ported in this step, each failing at init with a message that names it: the four-quadrant modes `VOLT_VAR`, `VOLT_VAR_FREQ_PWR`, `LOAD_FOLLOWING`, `GROUP_LOAD_FOLLOWING`, and `VOLTAGE_SOURCE`, power-factor regulation (`pf_reg`), the IEEE 1547 checks, and deltamode with `generators::enable_subsecond_models` (an object with the `DELTAMODE` flag gets gridlabd's warnings otherwise). The legacy `CONSTANT_PQ`, `CONSTANT_V`, and `SUPPLY_DRIVEN` modes throw in the bottom-up pass, as in gridlabd ("not supported at this time"). The other classes are to follow (open question 13). |
-| 14.7 | Fixed or defined and listed (1.4): `VSI_Rfilter` and `VSI_Xfilter` are separate values (gridlabd publishes the `double` members as `complex`, so they overlap); a parent is in service unless its `service_status` is `OUT_OF_SERVICE` (gridlabd compares the stored value with 1, and `arras`'s `triplex_meter` keywords give `IN_SERVICE` another value); an `OFFLINE` legacy inverter clears the currents it posted (gridlabd keeps subtracting them from the parent at every pass). |
-| 14.8 | The gridlabd autotests that use these classes and the Yakima weather file (in `src/climate/_test/data/`, found through `GLPATH`) are ported to `src/generators/_test/data/` by `port_autotests.py`, with the schedules replaced by players and the four-quadrant tests' `const_pq_meter` connected by a link instead of being a child of node 645, since `arras` meters measure the current through the links of their top node (see Known issues). `solar` is also checked against the `Insolation` that gridlabd `solar` objects recorded for the climate reference files (`src/climate/_test/data/reference/`, made with a gridlabd build of master 076e78a). |
+| 14.1 | The package ports gridlabd's `module/commercial` (2026-11-27): the classes `office`, `multizone`, `ceus`, and `parking`, in registration order, with their properties, units, keywords, the values their `create()` functions set (as property defaults), pass configurations, and readiness levels, and the globals of `init.cpp` and the `ceus` and `parking` constructors in creation order. gridlabd's `hvac` class is not ported: its source has no registration, so gridlabd does not publish it either. Behavior is in class event handlers (`commercial.init`, `precommit`, `presync`, `sync`), as for `powerflow` (12.2), with the C++ members that are not published kept in a per-model state (`commercial._common.object_state()`). |
+| 14.2 | `office` calls gridlabd's class `plc()` (the thermostat) at the start of its bottom-up sync handler, as gridlabd's core calls a class `plc()` before `sync` on the bottom-up pass when the object has no external PLC (`_object_sync()`); a thrown error writes `T_CATCHALL()`'s `plc_office` message, the sync still runs, and the step fails (`TS_INVALID`), as in the core. The office keeps its own clock (the time of its last bottom-up sync), as gridlabd sets an object's clock after its last pass, so the iterations of a time step do not advance its thermal state again (the runner sets objects' clocks only at commit). |
+| 14.3 | `office`'s occupancy schedule is read as the comment in `office.cpp` documents it (1.3: the comment is the only documentation; `docs/Module/Commercial/Office.md` is a stub): `DAYS HOURS` entries separated by `;`, each a comma-separated list of numbers, ranges `a-b` (both ends included), or `*`. Fixed and listed (1.4): gridlabd's parser reads numbers of two or more digits wrongly (`next += next*10+digit`), starts single numbers, lists, and `*` out of bounds, and carries an entry's days and hours into the next. Kept (1.2): the occupancy is the schedule's at the previous sync time (gridlabd's presync reads `t0`), `Qi` adds the kW heat gains as Btu/h (the `Qi` autotest checks it), `hvac.energy` adds the HVAC load at each sync without a time factor, `Qz` does not enter the thermal model, and the published totals and efficiencies that gridlabd never computes stay 0. |
+| 14.4 | `office`'s `glazing` (gridlabd: a 9-element array at the address of `glazing.horizontal`) is a `double` reconciled with `glazing.horizontal` at initialization in the order the object set them, as `powerflow` does for properties that share an address (12.17, 12.22). The office takes its outdoor temperature and nine solar fluxes from the first `climate` object, as gridlabd's static find list does (with its warning `house: N climates found, using first one defined`); gridlabd's `gl_set_dependent()` call there changes no rank (it raises the office to the climate's rank only when the climate's rank is higher, which its condition excludes), so it is not reproduced. |
+| 14.5 | `multizone` raises both offices' `rank` headers above its own at initialization (gridlabd `gl_set_rank()`, with their parents), so that it syncs before them on the bottom-up pass; the runner computes ranks after initialization, so header changes made by init handlers take effect. Kept (1.2): it subtracts `dQ*(t1-t0)` from one office and adds `dQ` to the other. Fixed and listed (1.4): an object whose zones are missing or not offices writes gridlabd's errors (the run ends with `RUNERR`) and does nothing (gridlabd dereferences the missing object). |
+| 14.6 | `ceus` follows `docs/Module/Commercial/CEUS.md` where its code disagrees (1.3), listed (1.4): a composition applies to its own end use (gridlabd's `add_component()` stores the file, so every composition applies to every end use and its sensitivities are added once per end use); the per-phase share divides the load by 3 once (gridlabd: twice), so real fractions summing to 1 give the loadshape's power; a sensitivity's variable is held in its domain whatever the slope's sign; the occupancy term `Oh` is accepted with gridlabd's `O`. |
+| 14.7 | `ceus` gives its parent meter the ZIP parts in the node's units at the meter's nominal voltage `Vn` (`power_X += Sp`, `current_X += conj(Si/Vn_X)` with the phase's nominal angle, `shunt_X += conj(Sz)/Vn^2`, the conventions of `powerflow.solver.Network.add_wye_load()`), and computes `total_power_X` with `|V_X|/Vn`. gridlabd adds the current part's power to `current_X`, `1/(Zr+jZi)` of the impedance part's power to `shunt_X` (`nan` without an impedance part), and uses the complex ratio `V_X/Vn`, which turns the powers of phases B and C; its own `total_power_X` formula treats the parts as powers, which the port follows. Kept: the object clears its parent's load accumulators in presync, as gridlabd does. Files and compositions (gridlabd: `filename` and `composition` load methods) are read at initialization from the `method` property values (6.16; repeated `composition` values are joined by `,`, which is how gridlabd's method splits them), so their errors fail the initialization (`INIERR`) instead of the load. Each file is read once per model. |
+| 14.8 | `parking` follows `docs/Module/Commercial/Parking.md` (1.3), listed (1.4): `solar_global` is converted to the unit of `nightlight_threshold` (W/m^2) before the comparison (gridlabd compares the numbers of W/sf and W/m^2), and without weather the lights are on from 6pm to 6am (gridlabd: until 7am). It writes the parent load's `base_power_X` in precommit, before the synchronization passes, as gridlabd does. |
+| 14.9 | The `commercial::default_nominal_voltage_A` ... `_C` globals are `char256` text (gridlabd: `complex`), as `powerflow`'s complex globals are (12.8). |
+| 14.10 | The tests port every gridlabd autotest in `module/commercial/autotest/` (38 GLM files) to `src/commercial/_test/data/`, with the changes listed in its `README.md`: IANA time zones placed before the clock times, `timestamp` renamed `starttime`, `#set stoptime` moved into the clock block (`arras` reads a `#set stoptime` value in UTC), GLM schedules replaced by players written by `make_players.py` (`arras` does not evaluate schedules, #29), the parking meter made the swing bus (`arras` powerflow needs one, 12.8), and the CEUS runs shortened to a month. `_err` tests must fail with gridlabd's message, the others must succeed, and the `_opt` tests (gridlabd does not check them; several assert values that gridlabd's own code does not give, and two do not load) are run without a check, except the economizer test, which passes. The parking run matches gridlabd's reference output (the autotest's CSV files) for every hour of 2020 when the threshold is set to the value gridlabd's comparison amounts to; the office's mass temperature follows the autotest's gridlabd values each second. |
 
 ## Module layout
 
@@ -462,7 +462,14 @@ src/powerflow/     gridlabd powerflow module, first step (decision group 12), en
   _test/           pytest tests; conftest.py (test_line stand-in, independent reference solution)
     data/          unbalanced_feeder.glm
 
-src/commercial/    gridlabd commercial module (decision group 13), entry point commercial:load
+src/generators/    gridlabd generators module, first step (decision group 13), entry point generators:load
+  __init__.py      package docs; load(model), classes(), init/presync/sync/postsync(name,t)
+  inverter.py      Inverter: class inverter (legacy CONSTANT_PF, four-quadrant CONSTANT_PF and CONSTANT_PQ)
+  solar.py         Solar: class solar (climate or player insolation, base efficiency and flat plate models)
+  _common.py       constants, messages, state, values, posting to the parent, BEHAVIORS
+  _test/           pytest tests; conftest.py (GLPATH to the climate test data)
+    data/          gridlabd generators autotests ported to arras, their players, port_autotests.py
+src/commercial/    gridlabd commercial module (decision group 14), entry point commercial:load
   __init__.py      load(), classes(), event handlers (init, precommit, presync, sync), GLOBALS
   office.py        Office: class office (ETP thermal model, plc() thermostat, schedule, end uses)
   multizone.py     Multizone: class multizone; set_rank()
@@ -471,16 +478,8 @@ src/commercial/    gridlabd commercial module (decision group 13), entry point c
   solvers.py       e2solve()
   _common.py       constants, runner access, messages, catchall messages, object state, local time
   _base.py         CommercialClass: registration
-  _test/           pytest tests; conftest.py; commercial_msgs.py (message test handler)
+  _test/           pytest tests; conftest.py (fixture); commercial_helpers.py; commercial_msgs.py (message test handler)
     data/          ported autotests and their files, make_players.py, README.md (changes)
-
-src/generators/    gridlabd generators module, first step (decision group 13), entry point generators:load
-  __init__.py      package docs; load(model), classes(), init/presync/sync/postsync(name,t)
-  inverter.py      Inverter: class inverter (legacy CONSTANT_PF, four-quadrant CONSTANT_PF and CONSTANT_PQ)
-  solar.py         Solar: class solar (climate or player insolation, base efficiency and flat plate models)
-  _common.py       constants, messages, state, values, posting to the parent, BEHAVIORS
-  _test/           pytest tests; conftest.py (GLPATH to the climate test data)
-    data/          gridlabd generators autotests ported to arras, their players, port_autotests.py
 ```
 
 Dependencies between modules (`runner` imports `model` when a `Runner`
@@ -527,6 +526,13 @@ flowchart LR
   powerflow --> oclass
   powerflow --> runner
   powerflow --> pypower
+  generators --> model
+  generators --> module
+  generators --> oclass
+  generators --> runner
+  generators --> pypower
+  generators --> powerflow
+  generators --> climate
   commercial --> model
   commercial --> module
   commercial --> oclass
@@ -542,17 +548,7 @@ time of `tape._common`; it reads `climate` objects (`climate.climate.FLUX`)
 and asks `powerflow._common.isa()` about powerflow objects only when a
 model has them (dotted arrows).
 
-`model` reaches `assert`, `climate`, `tape`, `pypower`, `powerflow`, and `commercial` only through the `arras.modules` entry point
-  generators --> model
-  generators --> module
-  generators --> oclass
-  generators --> runner
-  generators --> pypower
-  generators --> powerflow
-  generators --> climate
-```
-
-`model` reaches `assert`, `climate`, `tape`, `pypower`, `powerflow`, and `generators` only through the `arras.modules` entry point
+`model` reaches `assert`, `climate`, `tape`, `pypower`, `powerflow`, `generators`, and `commercial` only through the `arras.modules` entry point
 (6.15), so `arras` does not import the module packages.
 
 ## Contracts
@@ -587,8 +583,8 @@ Each module is checked against these gridlabd files (`master` 076e78a):
 | `tape` | `module/tape/` (all files and `autotest/`), `module/tape_file/tape_file.cpp`, `source/aggregate.cpp`, `convert.cpp` (`convert_from_double()`, `convert_from_complex()`, `convert_from_set()`), `output.cpp` (`output_error()`), `exec.cpp` (`exec_setexitcode()`), `third_party/jsonCpp/jsoncpp.cpp`; `docs/Module/Tape.md`, `docs/Module/Tape/` |
 | `pypower` | `module/pypower/` (all files and `autotest/`), `converters/py2glm.py`, `source/gridlabd.h` (`gld_object` messages, `get_distance()`), `complex.h` (notations), `convert.cpp` (`convert_to_complex()`), `globals.cpp` (`global_create()`), `exec.cpp` (`init_all()`, the pass order); PYPOWER 5.1.16; `docs/Module/Pypower.md`, `docs/Module/Pypower/` |
 | `powerflow` | `module/powerflow/` (`init.cpp`, `powerflow.h`, `powerflow_object.cpp`, `powerflow_object.h`, `powerflow_library.cpp`, `node.cpp`, `node.h`, `link.cpp`, `link.h`, `fuse.cpp`, `fuse.h`, `line.cpp`, `line.h`, `overhead_line.cpp`, `underground_line.cpp`, `triplex_line.cpp`, `transformer.cpp`, `regulator.cpp`, `switch_object.cpp`, `capacitor.cpp`, `load.cpp`, `meter.cpp`, `triplex_node.cpp`, `triplex_meter.cpp`, `triplex_load.cpp`, `zipload.cpp`, `triplex_zipload.cpp`, `pqload.cpp`, `substation.cpp`, `motor.cpp`, `vfd.cpp`, `series_reactor.cpp`, `volt_var_control.cpp`, `frequency_gen.cpp`, `emissions.cpp`, `voltdump.cpp`, `currdump.cpp`, `billdump.cpp`, `switch_coordinator.cpp`, `load_tracker.cpp`, `pole.cpp`, `pole_mount.cpp`, `recloser.cpp`, `sectionalizer.cpp`, `line_configuration.cpp`, `line_spacing.cpp`, `overhead_line_conductor.cpp`, `underground_line_conductor.cpp`, `triplex_line_configuration.cpp`, `triplex_line_conductor.cpp`, `transformer_configuration.cpp`, `regulator_configuration.cpp`, `restoration.cpp`, `power_metrics.cpp`, `pole_configuration.cpp`, `solver_nr.cpp`), `source/convert.cpp` (`convert_from_set()`); PYPOWER 5.1.16 (`newtonpf.py`, `fdpf.py`, `dcpf.py`, `makeB.py`); `docs/Module/Powerflow.md` |
-| `commercial` | `module/commercial/` (`init.cpp`, `commercial.h`, `office.cpp`, `office.h`, `multizone.cpp`, `multizone.h`, `ceus.cpp`, `ceus.h`, `parking.cpp`, `parking.h`, `solvers.cpp`, `solvers.h`, `hvac.cpp`, and `autotest/`), `module/climate/climate.h` (compass points), `source/object.cpp` (`_object_sync()`, `set_rank()`, `object_set_dependent()`), `exec.cpp` (object clocks), `find.cpp`, `module.cpp` (class intrinsics), `gridlabd.h` (`gld_object`, catchall macros, `EXPORT_SYNC`), `complex.h`; `docs/Module/Commercial.md`, `docs/Module/Commercial/` |
 | `generators` | `module/generators/` (`init.cpp`, `generators.h`, `inverter.cpp`, `inverter.h`, `solar.cpp`, `solar.h`, `power_electronics.cpp`, `power_electronics.h`, and `autotest/`), `source/gridlabd.h` (`INIT_MMF()`, `INIT_CATCHALL()`, `SYNC_CATCHALL()`, `gld_object`), `complex.h` (comparison operators), `exec.cpp` and `object.cpp` (object clocks); `docs/Module/Generators.md` |
+| `commercial` | `module/commercial/` (`init.cpp`, `commercial.h`, `office.cpp`, `office.h`, `multizone.cpp`, `multizone.h`, `ceus.cpp`, `ceus.h`, `parking.cpp`, `parking.h`, `solvers.cpp`, `solvers.h`, `hvac.cpp`, and `autotest/`), `module/climate/climate.h` (compass points), `source/object.cpp` (`_object_sync()`, `set_rank()`, `object_set_dependent()`), `exec.cpp` (object clocks), `find.cpp`, `module.cpp` (class intrinsics), `gridlabd.h` (`gld_object`, catchall macros, `EXPORT_SYNC`), `complex.h`; `docs/Module/Commercial.md`, `docs/Module/Commercial/` |
 | `assert` | `module/assert/` (all files and `autotest/`), `source/gridlabd.h` (`INIT_MMF()`, `gld_object`, `gld_property`, `INIT_CATCHALL()`), `property.cpp`, `compare.cpp`, `convert.cpp`, `timestamp.cpp`, `object.cpp`, `enduse.cpp`, `random.cpp`, `find.cpp`; `docs/Module/Assert.md`, `docs/Module/Assert/` |
 
 ## Files and formats
@@ -644,6 +640,20 @@ Each module is checked against these gridlabd files (`master` 076e78a):
   load rather than its own (gridlabd measures the child's own current
   injection); the ported four-quadrant generators autotests connect their
   meter with a link (13.8).
+
+- A swing `powerflow` meter measures 0 for its own and its children's
+  loads (#74, same cause as #65); a `#set stoptime` value is read in UTC
+  (#73); `tape` refuses a `complex_format` with fewer conversions than
+  parts (#75). The ported commercial autotests work around all three
+  (14.10).
+
+- The `commercial` quirks kept from gridlabd (14.3, 14.5, 14.6, and the
+  Caveats of each class) are each open for a decision: `Qi` in kW as
+  Btu/h (#76), `hvac.energy` without a time factor (#77), the HVAC load
+  divided by 1000 (#78), `multizone` without effect (#79), the occupancy
+  lag and unused holidays (#80), published values never computed (#81),
+  the `e2solve()` convergence check (#82), `ceus` sensitivities (#83),
+  and `parking` phases (#84).
 
 - `arras.runner` initializes modules after objects, while gridlabd's
   `init_all()` calls `module_initall()` before initializing objects;
@@ -702,15 +712,8 @@ Each module is checked against these gridlabd files (`master` 076e78a):
     `fault_check` are done): the `restoration` algorithm, and the
     reliability functions (reclosing and sectionalizing on faults) with
     the reliability module, with the autotests they make portable.
-13. Should the `commercial` defects fixed in `arras` (13.3, 13.5 to 13.8)
-    be filed and fixed in gridlabd? The `ceus` fixes (13.6, 13.7) change
-    its loads by large factors, and the `office` schedule fix (13.3)
+13. Should the `commercial` defects fixed in `arras` (14.3, 14.5 to 14.8)
+    be filed and fixed in gridlabd? The `ceus` fixes (14.6, 14.7) change
+    its loads by large factors, and the `office` schedule fix (14.3)
     changes the default schedule's hours (gridlabd's `1-5 8-17` occupies
     8:00 to 18:59).
-14. The ported autotests show three `arras` behaviors outside this
-    module that differ from gridlabd: a `#set stoptime` value is read in
-    UTC, not the model's time zone; a swing meter's `measured_power_X`
-    leaves out its own and its children's loads (the parking autotest's
-    meter records 0, gridlabd 7233 W per phase); `tape`'s
-    `complex_format` refuses a format with one conversion (gridlabd's
-    `%.0lf` prints the real part). Should they be filed?

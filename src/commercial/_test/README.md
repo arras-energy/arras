@@ -14,12 +14,15 @@ tests use no network and no credentials, and finish in about a minute and
 a half (most of it the year-long parking autotest).
 
 `conftest.py` runs each test in an empty temporary folder with empty
-`arras.oclass.Class.registry` and `arras.module.Module.registry`, ignores
-the `data` folder when collecting tests, and provides `model()` and
-`run()` (GLM text after a clock and `module commercial`), `copy_data()`
-(the data folder and the Yakima TMY3 file of the `climate` tests),
-`errors()`, `warnings()`, and `player_values()`. `commercial_msgs.py` is
-an event handler module for the message tests.
+`arras.oclass.Class.registry` and `arras.module.Module.registry`, and
+ignores the `data` folder when collecting tests. `commercial_helpers.py`
+provides `model()` and `run()` (GLM text after a clock and `module
+commercial`), `copy_data()` (the data folder and the Yakima TMY3 file of
+the `climate` tests), `errors()`, `warnings()`, and `player_values()`; it
+is a module of its own because pytest loads every test folder's
+`conftest.py` under the same name, and the `generators` tests import from
+theirs. `commercial_msgs.py` is an event handler module for the message
+tests.
 
 test_commercial_module.py
 -------------------------

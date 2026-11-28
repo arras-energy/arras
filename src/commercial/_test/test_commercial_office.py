@@ -8,7 +8,7 @@ import pytest
 from commercial.office import Office, parse_schedule, set_power_factor, AIR, HC_OFF, HC_VENT, HC_HEAT, HC_AUX, HC_COOL, HC_ECON
 from commercial._common import Throw, object_state, get_double, get_int, get_complex
 
-from conftest import DATA, model, run, errors, warnings, copy_data
+from commercial_helpers import DATA, model, run, errors, warnings, copy_data
 
 OFFICE = """
     object office {

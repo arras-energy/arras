@@ -10,7 +10,7 @@ import commercial
 from commercial import CommercialError
 from commercial._common import msg, object_flags, isa, Throw, OF_QUIET, OF_VERBOSE
 
-from conftest import model, run
+from commercial_helpers import model, run
 
 def test_entry_point():
     """A model that loads the module registers the four classes in

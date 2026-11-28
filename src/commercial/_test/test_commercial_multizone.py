@@ -5,7 +5,7 @@ import pytest
 from commercial.multizone import set_rank, _rank
 from commercial._common import get_double, object_state
 
-from conftest import model, run, errors
+from commercial_helpers import model, run, errors
 
 ZONES = """
     object office { name west; floor_area 4000; air_temperature 75; schedule "0-6 0-23"; }

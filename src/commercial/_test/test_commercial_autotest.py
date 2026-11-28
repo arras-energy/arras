@@ -17,7 +17,7 @@ import pytest
 from arras import exitcodes
 from arras.runner import Runner
 
-from conftest import DATA, copy_data, errors
+from commercial_helpers import DATA, copy_data, errors
 
 TESTS = sorted(os.path.basename(x) for x in glob.glob(os.path.join(DATA, "test_*.glm")))
 
