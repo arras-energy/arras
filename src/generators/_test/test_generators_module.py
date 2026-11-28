@@ -12,14 +12,18 @@ from arras.module import Module
 
 import generators
 from generators import GeneratorsError
+from generators.battery import Battery
+from generators.diesel_dg import DieselDg
 from generators.inverter import Inverter
 from generators.solar import Solar
+from generators.windturb_dg import WindturbDg
 
 def test_load_registers_classes_and_globals():
-    """Loading the module registers inverter and solar and the globals"""
+    """Loading the module registers the classes, in gridlabd's order, and
+    the globals"""
     m = Model()
     m.read_glm("module generators;\n")
-    assert [x.name for x in generators.classes()] == ["inverter", "solar"]
+    assert [x.name for x in generators.classes()] == ["diesel_dg", "windturb_dg", "inverter", "battery", "solar"]
     assert Module.find("generators") is not None
     assert m.globals.get("generators::enable_subsecond_models") == "FALSE"
     assert m.globals.isdefined("generators::deltamode_timestep")
@@ -30,12 +34,15 @@ def test_load_twice():
     Model().read_glm("module generators;\n")
     m = Model()
     m.read_glm("module generators;\n")
-    assert len(generators.classes()) == 2
+    assert len(generators.classes()) == 5
     assert m.globals.isdefined("generators::enable_subsecond_models")
 
 @pytest.mark.parametrize("cls,count,first,last", [
     (Inverter, 163, "inverter_type", "volt_var_control_lockout"),
     (Solar, 40, "generator_mode", "orientation"),
+    (Battery, 50, "generator_mode", "reserve_state_of_charge"),
+    (WindturbDg, 65, "Gen_status", "phases"),
+    (DieselDg, 282, "Gen_mode", None),
 ])
 def test_properties(cls, count, first, last):
     """Every property gridlabd publishes is published, in its order"""
@@ -43,7 +50,7 @@ def test_properties(cls, count, first, last):
     oclass = Class.find(cls.NAME, module="generators")
     names = [p.name for p in oclass.properties()]
     assert len(names) == count
-    assert names[0] == first and names[-1] == last
+    assert names[0] == first and (last is None or names[-1] == last)
     assert oclass.get_event("sync") == "python:generators.sync"
 
 def test_defaults():
@@ -64,7 +71,8 @@ def test_handlers_need_a_run():
     with pytest.raises(GeneratorsError):
         generators.init("s", 0)
 
-@pytest.mark.parametrize("name", ["generators", "generators.inverter", "generators.solar"])
+@pytest.mark.parametrize("name", ["generators", "generators.inverter", "generators.solar", "generators.battery",
+    "generators.windturb_dg", "generators.diesel_dg"])
 def test_doctests(name):
     """The docstring examples give the output shown"""
     result = doctest.testmod(importlib.import_module(name), optionflags=doctest.ELLIPSIS)

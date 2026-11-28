@@ -26,8 +26,9 @@ def test_files():
     allow are ported"""
     assert TESTS == ["test_4quad_inv_modes_PF_PQ_default_efficiency.glm",
         "test_4quad_inv_modes_PF_PQ_multipoint_efficiency.glm", "test_Vout_PV.glm",
-        "test_Vout_PV_solar_no_Parent.glm", "test_multipoint_inverter.glm", "test_solar_climate_default_playerval.glm",
-        "test_solar_parent_err.glm"]
+        "test_Vout_PV_solar_no_Parent.glm", "test_diesel_dg.glm", "test_multipoint_inverter.glm",
+        "test_solar_climate_default_playerval.glm", "test_solar_parent_err.glm", "test_windturbine_FBS.glm",
+        "test_windturbine_NR.glm"]
 
 @pytest.mark.parametrize("file", [x for x in TESTS if not x.endswith("_err.glm")])
 def test_autotest(file, data): # pylint: disable=unused-argument
@@ -51,6 +52,9 @@ def test_solar_parent_err(data): # pylint: disable=unused-argument
     ("test_4quad_inv_modes_PF_PQ_default_efficiency.glm", "const_pf_inv", "I_In", "15.2+0j"),
     ("test_4quad_inv_modes_PF_PQ_multipoint_efficiency.glm", "const_pq_inv", "inverter_manufacturer", "FRONIUS"),
     ("test_4quad_inv_modes_PF_PQ_multipoint_efficiency.glm", "sol_inv_B_2_645", "area", "300"),
+    ("test_diesel_dg.glm", "IEEE13_diesel_dg_1_671_tm", "torque", "690 N*m"),
+    ("test_windturbine_NR.glm", "windturb1", "Turbine_Model", "GE_25MW"),
+    ("test_windturbine_FBS.glm", "windturb2", "roughness_length_factor", "0.06"),
 ])
 def test_asserts_detect_changes(file, name, prop, value, data): # pylint: disable=unused-argument,too-many-arguments,too-many-positional-arguments
     """Changing an input of the model makes an assert fail"""

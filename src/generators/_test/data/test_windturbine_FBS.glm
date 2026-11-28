@@ -1,0 +1,240 @@
+clock {
+     timezone "America/Los_Angeles";
+     starttime '2009-01-01 00:00:00';
+     stoptime '2009-01-05 00:00:00';
+}
+
+#define PF=FBS
+
+//#set profiler=1;
+#set double_format=%+.12lg
+#set randomseed=10;
+#set relax_naming_rules=1;
+
+module tape;
+module climate;
+module generators;
+module assert;
+
+module powerflow {
+    solver_method ${PF};
+	line_limits FALSE;
+	default_maximum_voltage_error 1e-9;
+};
+
+//#set savefile="test_my_turbine_${PF}.xml"
+
+object climate {
+    tmyfile "Standard_Weather.csv";
+    reader csvreader;
+};
+
+object csv_reader {
+	name csvreader;
+	filename "Standard_Weather.csv";
+}
+
+object overhead_line_conductor {
+	name overhead_line_conductor_100;
+	geometric_mean_radius 0.0244;
+	resistance 0.306;
+}
+
+object overhead_line_conductor {
+	name overhead_line_conductor_101;
+	geometric_mean_radius 0.00814;
+	resistance 0.592;
+}
+
+object line_spacing {
+	name line_spacing_200;
+	distance_AB 2.5;
+	distance_BC 4.5;
+	distance_AC 7.0;
+	distance_AN 5.656854;
+	distance_BN 4.272002;
+	distance_CN 5.0;
+}
+
+object line_configuration {
+	name line_configuration_300;
+	conductor_A overhead_line_conductor_100;
+	conductor_B overhead_line_conductor_100;
+	conductor_C overhead_line_conductor_100;
+	conductor_N overhead_line_conductor_101;
+	spacing line_spacing_200;
+}
+
+object transformer_configuration {
+	name transformer_configuration_400;
+	connect_type WYE_WYE;
+	power_rating 6000;
+	primary_voltage 12470;
+	secondary_voltage 4160;
+	resistance 0.01;
+	reactance 0.06;
+	install_type PADMOUNT;
+}
+
+object node {
+	name node_1;
+	phases "ABCN";
+	bustype SWING;
+	voltage_A +7199.558+0.000j;
+	voltage_B -3599.779-6235.000j;
+	voltage_C -3599.779+6235.000j;
+	nominal_voltage 7200;
+}
+
+object overhead_line {
+	name overhead_line_12;
+	phases "ABCN";
+	from node_1;
+	to node_2;
+	length 2000;
+	configuration line_configuration_300;
+}
+
+object node {
+	name node_2;
+	phases "ABCN";
+	voltage_A +7199.558+0.000j;
+	voltage_B -3599.779-6235.000j;
+	voltage_C -3599.779+6235.000j;
+	nominal_voltage 7200;
+}
+
+object transformer {
+	name transformer_23;
+	phases "ABCN";
+	from node_2;
+	to node_3;
+	configuration transformer_configuration_400;
+	name transformer23;
+	object double_assert {
+		object player {
+			property value;
+			file windpower_assert.player;
+		};
+		target power_out_real;
+		// Solutions were determined from FBS - represents
+		//  less than a 0.1% difference between the answers
+		within 5;
+	};
+	object recorder {
+		property power_out_real;
+		interval 900;
+		file test_windpower_${PF}.csv;
+	};
+}
+
+object node {
+	name node_3;
+	phases "ABCN";
+	voltage_A +2401.777+0.000j;
+	voltage_B -1200.889-2080.000j;
+	voltage_C -1200.889+2080.000j;
+	nominal_voltage 2400;
+}
+
+object overhead_line {
+	name overhead_line_34;
+	phases "ABCN";
+	from node_3;
+	to load_4;
+	length 2500;
+	configuration line_configuration_300;
+}
+
+object load {
+	name load_4;
+	phases "ABCN";
+	voltage_A +2401.777+0.000j;
+	voltage_B -1200.889-2080.000j;
+	voltage_C -1200.889+2080.000j;
+	constant_power_A +1275000.000+790174.031j;
+	constant_power_B +1800000.000+871779.789j;
+	constant_power_C +2375000.000+780624.750j;
+	maximum_voltage_error 0.001;
+	nominal_voltage 2400;
+}
+
+// Add Vestas wind turbine
+object transformer_configuration {
+	name transformer_configuration_500;
+	connect_type WYE_WYE;
+	power_rating 3000;
+	primary_voltage 4160;
+	secondary_voltage 600;
+	resistance 0.01;
+	reactance 0.06;
+	install_type PADMOUNT;
+}
+
+object transformer {
+	phases "ABCN";
+	from load_4;
+	to my_meter1;
+	configuration transformer_configuration_500;
+}
+
+object meter {
+	name my_meter1;
+	phases ABCN;
+	nominal_voltage 350;
+}
+
+object windturb_dg {
+	parent my_meter1;
+	phases ABCN;
+	name windturb1;
+	Gen_status ONLINE;
+	Gen_type SYNCHRONOUS;
+	Gen_mode CONSTANTP;
+	Turbine_Model VESTAS_V82;
+	object multi_recorder {
+		file test_wind_power_${PF}1.csv;
+		interval 900;
+		property wind_speed,WSadj,Cp,my_meter1:measured_real_power,total_real_power;
+	};
+}
+
+// Add GE wind turbine
+object transformer_configuration {
+	name transformer_configuration_600;
+	connect_type WYE_WYE;
+	power_rating 3000;
+	primary_voltage 4160;
+	secondary_voltage 690;
+	resistance 0.01;
+	reactance 0.06;
+	install_type PADMOUNT;
+}
+
+object transformer {
+	phases "ABCN";
+	from load_4;
+	to my_meter2;
+	configuration transformer_configuration_600;
+}
+
+object meter {
+	name my_meter2;
+	phases ABCN;
+	nominal_voltage 400;
+}
+
+object windturb_dg {
+	parent my_meter2;
+	phases ABCN;
+	name windturb2;
+	Gen_status ONLINE;
+	Gen_type SYNCHRONOUS;
+	Gen_mode CONSTANTP;
+	Turbine_Model GE_25MW;
+	object multi_recorder {
+		file test_wind_power_${PF}2.csv;
+		interval 900;
+		property wind_speed,WSadj,Cp,my_meter2:measured_real_power,total_real_power;
+	};
+}
