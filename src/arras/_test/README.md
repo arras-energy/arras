@@ -21,7 +21,15 @@ summary on its page and uploads `coverage.xml` and `htmlcov/` as the
 `.github/workflows/deploy-pages.yml` publishes that report at
 https://arras-energy.github.io/arras/coverage/, where `badge.json` feeds the
 README badge. The tests use no
-network and no credentials, and finish in about a second. Tests that use
+network and no credentials, and finish in about a second. The repository's
+`conftest.py` sets `arras.model.Model.module_installer` to `None` in every
+test, so loading a module that no installed package provides installs
+nothing (`test_module_install.py` tests the installer with stand-ins for
+`git` and `pip`). The tests of the module packages (`src/climate/_test`,
+...) need the `assert` module, from the `arras-assert` distribution:
+
+	pip install --no-deps "arras-assert @ git+https://github.com/arras-energy/arras-assert"
+ Tests that use
 the user folder point `ARRAS_USERDIR` at a temporary folder, so nothing is
 written to `~/.arras`.
 
@@ -235,3 +243,36 @@ Run it alone with:
 
 Shell handler tests run `echo` and `exit`; tests that write files write only
 to pytest's temporary folder.
+
+test_module_install.py
+----------------------
+
+Fast, self-contained tests of the module installs of `arras.model`
+(decisions 1.14, 6.17), with a stand-in for `subprocess.run`, so `git` and
+`pip` are not run:
+
+- `install_module()`: the `git ls-remote` and `pip install` commands, their
+  timeouts and `GIT_TERMINAL_PROMPT=0`, the warning line, the
+  `ARRAS_MODULE_REPOSITORY` and `ARRAS_MODULE_INSTALL` settings, names
+  that are not looked for, a repository not found, `git` missing or
+  timing out, `pip` failing, and one search per name per process;
+- `Model.load_module()`: the installer called only when no entry point
+  provides the module and no classes are registered for it, the entry
+  point of the installed distribution called, an installed distribution
+  without the entry point, `Model.module_loader` after an install that
+  found nothing, and `Model.module_installer = None`.
+
+Run it alone with:
+
+	pytest src/arras/_test/test_module_install.py
+
+test_find.py
+------------
+
+Fast, self-contained tests of `arras._find`, the find-language subset of
+group expressions (decision 1.15): every term and operator, joins, quoted
+values, and the errors (`FindError`).
+
+Run it alone with:
+
+	pytest src/arras/_test/test_find.py

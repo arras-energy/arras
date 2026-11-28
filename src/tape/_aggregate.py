@@ -4,15 +4,15 @@
 The gridlabd core's aggregation (`source/aggregate.cpp`, `GldAggregator`)
 that collectors use: `AGGREGATOR(PROPERTY[.PART][UNIT])` over the objects
 of a group expression. Group expressions are read with the find-language
-subset of the `assert` package (`assert._find`, decision 8.6).
+subset in `arras._find` (decision 1.15).
 """
 
 import re
 import math
-import importlib
 from typing import Any
 
 from arras.exceptions import ArrasException
+from arras._find import find
 
 from ._common import Prop, TapeError, gl_error, find_unit, convert, angle, clock, to_timestamp, TS_NEVER
 
@@ -28,9 +28,8 @@ def find_group(model:Any, spec:str) -> list[str]:
     ----------
     - `TapeError`: the expression is not valid
     """
-    finder = importlib.import_module("assert._find")
     try:
-        return finder.find(model, spec)
+        return find(model, spec)
     except ArrasException as err:
         raise TapeError(str(err)) from err
 
