@@ -1,18 +1,24 @@
 # pylint: disable=line-too-long
-"""@private Helpers shared by the tape classes
+"""@private gridlabd core behavior shared by the module packages
 
 Runner access and messages (gridlabd `gl_error()`, `gl_warning()`, ...),
-the state that each object keeps between its event handlers, C `printf`
-formats, local time as the gridlabd core writes and reads it
-(`gl_strtime()`, `gl_mktime()`), and `Prop`, a property of an object or a
-global variable read and written as the core's `gl_get_value()` and
-`gl_set_value()` do it.
+C `printf` formats and `sscanf()`-style number reading, unit conversion,
+local time as the gridlabd core writes and reads it (`gl_strtime()`,
+`gl_mktime()`), and `Prop`, a property of an object or a global variable
+read and written as the core's `gl_get_value()` and `gl_set_value()` do it
+(decision 1.16).
+
+The `tape` module (`arras-tape`) uses all of it; `pypower`, `powerflow`,
+and `commercial` use the local time, timestamp parsing, and `Prop`. It was
+`tape._common` until `tape` moved to its own distribution (#91), so that
+those packages do not depend on another distribution. It stays private
+(not in the documentation): its names and signatures are not promised to
+users, only to the module packages.
 """
 
 import re
 import math
 import cmath
-import weakref
 import datetime
 import calendar
 from typing import Any
@@ -20,9 +26,6 @@ from typing import Any
 from arras.exceptions import ArrasException
 from arras.model import HEADER, ModelError
 from arras.oclass import Class
-
-MODULE = "tape"
-"""Module name"""
 
 TS_ZERO = 0
 """Timestamp printed as `INIT`"""
@@ -33,23 +36,14 @@ TS_NEVER = (1 << 63) - 1
 TS_INVALID = -1
 """Timestamp that reports a failure"""
 
-TS_INIT, TS_OPEN, TS_DONE, TS_ERROR = range(4)
-"""Tape status (gridlabd `TAPESTATUS`)"""
-
-TRL_UNKNOWN, TRL_PRINCIPLE, TRL_CONCEPT, TRL_PROOF, TRL_STANDALONE, TRL_INTEGRATED, \
-    TRL_DEMONSTRATED, TRL_PROTOTYPE, TRL_QUALIFIED, TRL_PROVEN = range(10)
-"""Technology readiness levels (gridlabd `TECHNOLOGYREADINESSLEVEL`)"""
-
-OF_DELTAMODE = 0x40
-"""Object flag that asks for deltamode (gridlabd `OF_DELTAMODE`)"""
-
 OBJECT_FLAGS = {"NONE": 0, "HASPLC": 0x1, "LOCKED": 0x2, "RERANKED": 0x4000, "RECALC": 0x8,
-    "DELTAMODE": OF_DELTAMODE, "QUIET": 0x10000, "WARNING": 0x20000, "DEBUG": 0x40000,
+    "DELTAMODE": 0x40, "QUIET": 0x10000, "WARNING": 0x20000, "DEBUG": 0x40000,
     "VERBOSE": 0x80000}
 """Keywords of the object `flags` header (gridlabd `oflags[]`)"""
 
-class TapeError(ArrasException):
-    """Tape module error"""
+class CoreError(ArrasException):
+    """A value, format, or time that the core cannot convert, or a handler
+    called outside a simulation"""
 
 #
 # Runner access and messages
@@ -59,12 +53,12 @@ def runner():
 
     Exceptions
     ----------
-    - `TapeError`: no simulation is running in the calling thread
+    - `CoreError`: no simulation is running in the calling thread
     """
     from arras.runner import Runner # pylint: disable=import-outside-toplevel
     current = Runner.current()
     if current is None:
-        raise TapeError("tape handlers run only during an arras.runner.Runner simulation")
+        raise CoreError("handlers run only during an arras.runner.Runner simulation")
     return current
 
 def gl_error(message:str) -> None:
@@ -86,51 +80,6 @@ def gl_verbose(message:str) -> None:
 def gl_output(message:str) -> None:
     """`gl_output()`: an output line"""
     runner().output(message)
-
-def object_flags(model:Any, name:str) -> int:
-    """Flag bits of an object's `flags` header"""
-    text = model.objects[name].get("flags")
-    if text in (None, ""):
-        return 0
-    text = str(text).strip()
-    if re.fullmatch(r"0[xX][0-9a-fA-F]+|\d+", text):
-        return int(text, 0)
-    bits = 0
-    for key in text.split("|"):
-        bits |= OBJECT_FLAGS.get(key.strip(), 0)
-    return bits
-
-def object_label(model:Any, name:str) -> str:
-    """`obj->name` as C prints it with `obj->name?obj->name:"(unnamed)"`"""
-    obj = model.objects[name]
-    return "(unnamed)" if name == f"{obj.oclass.name}:{obj.id}" else name
-
-def is_named(model:Any, name:str) -> bool:
-    """`True` when the object has a `name` header (not `CLASS:ID`)"""
-    obj = model.objects[name]
-    return name != f"{obj.oclass.name}:{obj.id}"
-
-def parent_of(model:Any, name:str) -> str|None:
-    """Name of the object's parent, or `None`"""
-    parent = model.objects[name].get("parent")
-    return parent if parent else None
-
-#
-# Object state kept between handler calls
-#
-_STATE: "weakref.WeakKeyDictionary[Any,dict[str,Any]]" = weakref.WeakKeyDictionary()
-
-def get_state(model:Any, name:str) -> Any:
-    """State saved by `set_state()` for an object of a model, or `None`"""
-    return _STATE.get(model, {}).get(name)
-
-def set_state(model:Any, name:str, state:Any) -> None:
-    """Save the state of an object of a model (dropped with the model)"""
-    _STATE.setdefault(model, {})[name] = state
-
-def all_states(model:Any) -> dict[str,Any]:
-    """States of the objects of a model, keyed on object name"""
-    return _STATE.get(model, {})
 
 #
 # C formats and conversions
@@ -198,7 +147,7 @@ def cprintf(spec:str, *args:Any) -> str:
     try:
         return text % args
     except (TypeError, ValueError) as err:
-        raise TapeError(f"format '{spec}' is not valid for {args!r}") from err
+        raise CoreError(f"format '{spec}' is not valid for {args!r}") from err
 
 _LG = r"[-+]?(?:(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|inf(?:inity)?|nan(?:\([^)]*\))?)"
 _SCAN_DOUBLE = re.compile(rf"\s*({_LG})", re.IGNORECASE)
@@ -314,7 +263,7 @@ def to_timestamp(model:Any, text:str) -> int:
 
     Exceptions
     ----------
-    - `TapeError`: the text is not a valid timestamp
+    - `CoreError`: the text is not a valid timestamp
     """
     text = str(text).strip().strip("'\"").strip()
     match = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{1,2}):(\d{1,2})(?:\.\d*)?\s*([A-Za-z]{1,5})?", text)
@@ -326,7 +275,7 @@ def to_timestamp(model:Any, text:str) -> int:
     try:
         return model.globals.timestamp_from_string(text)
     except ArrasException as err:
-        raise TapeError(f"'{text}' is not a valid timestamp") from err
+        raise CoreError(f"'{text}' is not a valid timestamp") from err
 
 def clock(model:Any) -> int:
     """The clock of the run (the start time during initialization)"""
@@ -344,7 +293,7 @@ def to_double(text:str, unit:str|None=None, what:str="value") -> float:
 
     Exceptions
     ----------
-    - `TapeError`: the text is not a number, or the unit cannot be
+    - `CoreError`: the text is not a number, or the unit cannot be
       converted
     """
     text = str(text).strip()
@@ -354,15 +303,15 @@ def to_double(text:str, unit:str|None=None, what:str="value") -> float:
         return math.nan
     result = scan_double(text)
     if result is None:
-        raise TapeError(f"{what}: '{text}' is not a number")
+        raise CoreError(f"{what}: '{text}' is not a number")
     value, rest = result
     rest = rest.strip().split()
     if rest and rest[0] != unit:
         if unit is None:
-            raise TapeError(f"{what}: unit given to unitless property")
+            raise CoreError(f"{what}: unit given to unitless property")
         converted = convert(value, rest[0], unit)
         if converted is None:
-            raise TapeError(f"{what}: unit conversion failed")
+            raise CoreError(f"{what}: unit conversion failed")
         value = converted
     return value
 
@@ -372,7 +321,7 @@ def to_complex(text:str, unit:str|None=None, what:str="value") -> tuple[complex,
 
     Exceptions
     ----------
-    - `TapeError`: the text is not a complex number, or the unit cannot
+    - `CoreError`: the text is not a complex number, or the unit cannot
       be converted
     """
     text = str(text).strip()
@@ -380,7 +329,7 @@ def to_complex(text:str, unit:str|None=None, what:str="value") -> tuple[complex,
         return complex(0, 0), "i"
     first = scan_double(text)
     if first is None:
-        raise TapeError(f"{what}: complex number '{text}' format is not valid")
+        raise CoreError(f"{what}: complex number '{text}' format is not valid")
     real, rest = first
     second = scan_double(rest) if rest[:1] in "+-" else None
     notation = "i"
@@ -388,7 +337,7 @@ def to_complex(text:str, unit:str|None=None, what:str="value") -> tuple[complex,
     if second is not None:
         imag, rest = second
         if not rest or rest[0] not in "ijdr":
-            raise TapeError(f"{what}: complex number '{text}' format is not valid")
+            raise CoreError(f"{what}: complex number '{text}' format is not valid")
         notation, rest = rest[0], rest[1:]
         if notation == "d":
             value = cmath.rect(real, imag*math.pi/180)
@@ -399,10 +348,10 @@ def to_complex(text:str, unit:str|None=None, what:str="value") -> tuple[complex,
     rest = rest.strip().split()
     if rest and rest[0] != unit:
         if unit is None:
-            raise TapeError(f"{what}: unit given to unitless property")
+            raise CoreError(f"{what}: unit given to unitless property")
         scale = unit_scale(rest[0], unit)
         if scale is None:
-            raise TapeError(f"{what}: unit conversion failed")
+            raise CoreError(f"{what}: unit conversion failed")
         value *= scale
     return value, notation
 
@@ -520,7 +469,7 @@ class Prop: # pylint: disable=too-many-instance-attributes
             text = self.text()
             try:
                 return to_double(text, self.native, what)
-            except TapeError:
+            except CoreError:
                 return self._dynamic(text)
         if self.ptype in COMPLEX_TYPES:
             return abs(self.complex_value()[0])
@@ -565,7 +514,7 @@ class Prop: # pylint: disable=too-many-instance-attributes
 
         Exceptions
         ----------
-        - `TapeError`: the value cannot be converted
+        - `CoreError`: the value cannot be converted
         """
         # pylint: disable=too-many-return-statements
         globs = self.model.globals
@@ -577,7 +526,7 @@ class Prop: # pylint: disable=too-many-instance-attributes
             if unit is not None and self.native is not None and unit != self.native:
                 converted = convert(value, self.native, unit)
                 if converted is None:
-                    raise TapeError(f"unable to convert unit '{self.native}' to '{unit}' for property '{self.prop}'")
+                    raise CoreError(f"unable to convert unit '{self.native}' to '{unit}' for property '{self.prop}'")
                 value = converted
             text = cprintf(globs.get("double_format") or "%+lg", value)
             return text + (f" {unit}" if unit else "")
@@ -649,7 +598,7 @@ class Prop: # pylint: disable=too-many-instance-attributes
                     text = f"{rest} {self.unit}"
             self.model.set_property(self.name, self.prop, text.strip())
             return True
-        except (ModelError, TapeError) as err:
+        except (ModelError, CoreError) as err:
             gl_error(f"unable to set {what} to '{text.strip()}': {err}")
             return False
 
@@ -658,7 +607,7 @@ class Prop: # pylint: disable=too-many-instance-attributes
         unit given in the text) to the property's unit"""
         result = scan_double(text.strip())
         if result is None:
-            raise TapeError(f"'{text.strip()}' is not a number")
+            raise CoreError(f"'{text.strip()}' is not a number")
         value, rest = result
         rest = rest.strip().split()
         source = rest[0] if rest else self.unit
@@ -666,5 +615,5 @@ class Prop: # pylint: disable=too-many-instance-attributes
             return value
         converted = convert(value, source, self.native)
         if converted is None:
-            raise TapeError(f"unable to convert '{source}' to '{self.native}'")
+            raise CoreError(f"unable to convert '{source}' to '{self.native}'")
         return converted

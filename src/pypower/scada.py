@@ -92,14 +92,14 @@ class Scada(PypowerClass):
     @classmethod
     def precommit(cls, model:Any, name:str, t:int) -> int:
         """`scada::precommit()`: read the points"""
-        from tape._common import Prop, TapeError # pylint: disable=import-outside-toplevel
+        from arras._core import Prop, CoreError # pylint: disable=import-outside-toplevel
         state = cls.state(model, name)
         for point in state["points"]:
             target = _point(model, point)
             if target is not None:
                 try:
                     state["scada"][point] = Prop(model, target[0], target[1]).to_string()
-                except TapeError:
+                except CoreError:
                     pass
         if get_int(model, name, "record"):
             state["historian"][t] = dict(state["scada"])

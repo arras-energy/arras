@@ -112,6 +112,7 @@ Some gridlabd modules are ported to Python packages. A model loads one as gridla
 
 ```bash
 pip install "arras-assert @ git+https://github.com/arras-energy/arras-assert"
+pip install "arras-tape @ git+https://github.com/arras-energy/arras-tape"
 ```
 
 The first is the `assert` module (distribution `arras-assert`), whose objects check properties at each time step and stop the simulation when a check fails:
@@ -154,7 +155,7 @@ The `climate` module gives the weather of a site at each time step, read from a 
 
 With `tmyfile ""` the model sets the weather; a file name is searched as given, then in the folders of the `climate::library_path` global. See the [`climate` documentation](https://arras-energy.github.io/arras/climate.html) for its classes `climate`, `weather`, and `csv_reader`, the class functions, and the differences from gridlabd.
 
-The `tape` module plays values from files into a model and records properties to files. The file `-` writes to the run's output:
+The `tape` module (distribution `arras-tape`) plays values from files into a model and records properties to files. The file `-` writes to the run's output:
 
 ```python
 >>> from arras import Model, Runner
@@ -166,10 +167,10 @@ The `tape` module plays values from files into a model and records properties to
 ... object load { power 1.5; object recorder { property "power[W]"; file "-"; interval 3600; }; }
 ... """)
 >>> Runner(model=m).stdout
-['timestamp,power[W]', '2020-01-01 00:00:00 UTC,+1500 W', '2020-01-01 01:00:00 UTC,+1500 W']
+['timestamp,power[W]', '2020-01-01 00:00:00 UTC,+1500 W', '2020-01-01 01:00:00 UTC,+1500 W', '2020-01-01 02:00:00 UTC,+1500 W']
 ```
 
-The file operations of gridlabd's separate `tape_file` module are part of the `tape` package; the `memory` and `plot` tape modes are not implemented. See the [`tape` documentation](https://arras-energy.github.io/arras/tape.html) for its classes `player`, `shaper`, `recorder`, `multi_recorder`, `collector`, `histogram`, `group_recorder`, `violation_recorder`, `metrics_collector`, `metrics_collector_writer`, and `multiplayer`, and the differences from gridlabd. 
+The file operations of gridlabd's separate `tape_file` module are part of the `tape` package; the `memory` and `plot` tape modes are not implemented. See the [`tape` documentation](https://arras-energy.github.io/arras-tape) for its classes `player`, `shaper`, `recorder`, `multi_recorder`, `collector`, `histogram`, `group_recorder`, `violation_recorder`, `metrics_collector`, `metrics_collector_writer`, and `multiplayer`, and the differences from gridlabd. 
 
 The `pypower` module describes a transmission network as PYPOWER case tables (buses, branches, generators, generator costs, DC lines) and solves its power flow, or optimal power flow, whenever its inputs change. Loads, powerplants, powerlines, transformers, shunts, and relays reduce detailed models to those tables, and Python functions in a controllers module can control them:
 
@@ -278,13 +279,14 @@ See the [`residential` documentation](https://arras-energy.github.io/arras/resid
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e . pytest pytest-cov
-pip install --no-deps "arras-assert @ git+https://github.com/arras-energy/arras-assert"
+pip install --no-deps "arras-assert @ git+https://github.com/arras-energy/arras-assert" \
+    "arras-tape @ git+https://github.com/arras-energy/arras-tape"
 pytest --cov
 ```
 
-The tests of the module packages use the `assert` module, so `arras-assert` is installed for them; `--no-deps` keeps the `arras` of the working copy. The tests install nothing themselves (`conftest.py` turns module installs off). The `assert` module's own tests are in [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert).
+The tests of the module packages use the `assert` and `tape` modules, so `arras-assert` and `arras-tape` are installed for them; `--no-deps` keeps the `arras` of the working copy. The tests install nothing themselves (`conftest.py` turns module installs off). The modules' own tests are in [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert) and [arras-energy/arras-tape](https://github.com/arras-energy/arras-tape).
 
-See `src/arras/_test/README.md`, `src/climate/_test/README.md`, `src/tape/_test/README.md`, `src/pypower/_test/README.md`, `src/powerflow/_test/README.md`, `src/generators/_test/README.md`, `src/commercial/_test/README.md`, and `src/residential/_test/README.md` for what the tests check. The coverage report for `main` is published at https://arras-energy.github.io/arras/coverage/.
+See `src/arras/_test/README.md`, `src/climate/_test/README.md`, `src/pypower/_test/README.md`, `src/powerflow/_test/README.md`, `src/generators/_test/README.md`, `src/commercial/_test/README.md`, and `src/residential/_test/README.md` for what the tests check. The coverage report for `main` is published at https://arras-energy.github.io/arras/coverage/.
 
 ## Source Code Repositories
 

@@ -71,7 +71,7 @@ def source_value(model:Any, source:tuple[str|None,str], unit:str|None=None) -> f
 #
 def local_time(model:Any, t:int) -> Any:
     """Local date and time (`datetime`) of a timestamp"""
-    from tape._common import localtime # pylint: disable=import-outside-toplevel
+    from arras._core import localtime # pylint: disable=import-outside-toplevel
     return localtime(model, t)
 
 def interval_offset(model:Any, t:int) -> int:

@@ -248,7 +248,7 @@ def g_complex(model:Any, name:str) -> complex:
 def localtime(model:Any, t:int) -> Any:
     """Local date and time (`datetime`) of a timestamp, in the model's time
     zone"""
-    from tape._common import localtime as _localtime # pylint: disable=import-outside-toplevel
+    from arras._core import localtime as _localtime # pylint: disable=import-outside-toplevel
     return _localtime(model, t)
 
 def weekday(when:Any) -> int:
