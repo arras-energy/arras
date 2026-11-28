@@ -11,7 +11,6 @@ where = ["src"]
 [tool.setuptools.package-data]
 arras = ["unitfile.txt"]
 "arras._pypower" = ["LICENSE", "README.md"]
-powerflow = ["data/*.csv"]
 
 [project]
 name = "arras"
@@ -43,27 +42,25 @@ Issues = "https://github.com/arras-energy/gridlabd/issues"
 [project.scripts]
 arras = "arras.main:main"
 
-# gridlabd modules implemented in Python (see arras.model.MODULE_ENTRY_POINTS);
-# modules in their own distributions (arras-NAME: arras-assert, arras-climate,
-# arras-commercial, arras-generators, arras-pypower, arras-residential, arras-tape) are installed when a model loads them
-# (arras.model.install_module)
-[project.entry-points."arras.modules"]
-powerflow = "powerflow:load"
+# gridlabd modules implemented in Python register as "arras.modules" entry points
+# (see arras.model.MODULE_ENTRY_POINTS); none is in this distribution: the modules are in
+# their own distributions (arras-NAME: arras-assert, arras-climate, arras-commercial,
+# arras-generators, arras-powerflow, arras-pypower, arras-residential, arras-tape), installed
+# when a model loads them (arras.model.install_module)
 
 [tool.pytest.ini_options]
-testpaths = ["src/arras/_test", "src/powerflow/_test"]
+testpaths = ["src/arras/_test"]
 
 # Test coverage (CI runs `pytest --cov`; needs pytest-cov)
 [tool.coverage.run]
-source_pkgs = ["arras", "powerflow"]
-omit = ["*/arras/_test/*", "*/arras/_pypower/*", "*/powerflow/_test/*"]
+source_pkgs = ["arras"]
+omit = ["*/arras/_test/*", "*/arras/_pypower/*"]
 branch = true
 relative_files = true
 
 [tool.coverage.paths]
 # CI installs non-editable: report site-packages files as the source tree
 source = ["src/arras/","*/site-packages/arras/"]
-powerflow = ["src/powerflow/","*/site-packages/powerflow/"]
 
 [tool.coverage.report]
 show_missing = true

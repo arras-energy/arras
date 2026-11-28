@@ -52,9 +52,8 @@ gridlabd modules in Python
 --------------------------
 Python packages implement some gridlabd modules. A model loads one with
 GLM `module NAME;` (`arras.model.Model.load_module()` finds it as an
-`arras.modules` entry point). The `powerflow` package is installed with
-`arras`.
-Other modules are in their own distributions,
+`arras.modules` entry point). None is installed with `arras`: the
+modules are in their own distributions,
 named `arras-NAME`, in the repositories `arras-energy/arras-NAME`; when a
 model loads a module that no installed package provides,
 `arras.model.install_module()` installs its distribution with `pip` if the
@@ -81,6 +80,13 @@ repository exists (set `ARRAS_MODULE_INSTALL=0` to turn this off):
    classes, whose objects model distributed generation (photovoltaic
    arrays, inverters, batteries, wind turbines, and diesel generators) on
    `powerflow` meters
+-  `powerflow` (distribution `arras-powerflow`,
+   [documentation](https://arras-energy.github.io/arras-powerflow)): the
+   56 classes of gridlabd's powerflow module (`node`, `link`, `line`,
+   `transformer`, `regulator`, `switch`, `capacitor`, `load`, `meter`,
+   the triplex classes, ...), whose objects form a distribution network
+   whose unbalanced three-phase power flow is solved by the vendored
+   PYPOWER
 -  `pypower` (distribution `arras-pypower`,
    [documentation](https://arras-energy.github.io/arras-pypower)): the
    `bus`, `branch`, `dcline`, `gen`, `gencost`, `geodata`, `load`,

@@ -9,7 +9,7 @@ read and written as the core's `gl_get_value()` and `gl_set_value()` do it
 (decision 1.16).
 
 The `tape` module (`arras-tape`) uses all of it; `pypower`
-(`arras-pypower`), `powerflow`, and `commercial` (`arras-commercial`) use the local time,
+(`arras-pypower`), `powerflow` (`arras-powerflow`), and `commercial` (`arras-commercial`) use the local time,
 timestamp parsing, and `Prop`, and `residential` (`arras-residential`)
 uses `gl_debug()`. It was
 `tape._common` until `tape` moved to its own distribution (#91), so that
