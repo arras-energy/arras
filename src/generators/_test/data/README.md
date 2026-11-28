@@ -59,4 +59,4 @@ Not ported: the autotests that need the CA-Chino weather file
 `test_solar_output_efficiency`) or
 classes and modes not ported yet (`central_dg_control`, load following,
 volt-VAr, voltage source); and `test_fqm_constant_pq`, whose feeder does
-not converge in `arras` NR and whose meter is a child of a node (#65).
+not converge in `arras` NR (#72) and whose meter is a child of a node (#65).
