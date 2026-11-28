@@ -1,0 +1,68 @@
+#set complex_format="%.0lf%+.0lf%c" // the test compares only the real parts
+module commercial
+{
+    nightlight_threshold "5 W/m^2";
+}
+module tape
+{
+    csv_header_type NAME;
+}
+
+clock {
+    timezone America/Los_Angeles;
+    starttime "2020-01-01 00:00:00";
+    stoptime "2021-01-01 00:00:00";
+}
+
+
+module climate;
+object climate 
+{
+    name "yakima";
+    tmyfile "WA-Yakima_Air_Terminal.tmy3";
+}
+
+module powerflow;
+object meter
+{
+    bustype SWING;
+    phases ABC;
+    nominal_voltage 480;
+    object load 
+    {
+        phases ABC;
+        nominal_voltage 480;
+        power_fraction_A 1.0;
+        power_fraction_B 1.0;
+        power_fraction_C 1.0;
+        object parking
+        {
+            weather "yakima";
+            lighting_nightonly TRUE;
+            lighting_capacity "10+0.1j kVA";
+            ventilation_power "5+0.2j kVA";
+            charger_unit_power "6.7+0.5j kVA";
+            charger_active 1; // the schedule's first value, before the player plays it
+            object player
+            {
+                file "parking_load.player";
+                property charger_active;
+            };
+            object recorder
+            {
+                file "test_parking.csv";
+                interval "1h";
+                property "lighting_power,ventilation_power,charger_power,total_power";
+                flush 0;
+            };
+        };
+    };
+    object recorder 
+    {
+        file "test_parking_meter.csv";
+        property "measured_power_A,measured_power_B,measured_power_C";
+        interval "1h";
+        flush 0;
+    };
+}
+
