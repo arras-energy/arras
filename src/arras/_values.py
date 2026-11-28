@@ -10,7 +10,8 @@ as text that reads back exactly (`set_double()`, `set_complex()`,
 `notation()`), and C arithmetic on doubles (`fdiv()`, `csqrt()`)
 (decision 1.18).
 
-`powerflow`, `generators`, `commercial`, and `residential` use them, and
+`powerflow`, `generators`, and `commercial` use them, `residential`
+(`arras-residential`) imports them into `residential._common`, and
 `pypower` (`arras-pypower`) imports them into `pypower._common`. They were
 in `pypower._common` until `pypower` moved to its own distribution (#95),
 and moved unchanged, so that those packages do not depend on another

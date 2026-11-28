@@ -108,12 +108,13 @@ See the [`arras.runner` documentation](https://arras-energy.github.io/arras/arra
 
 ## gridlabd modules in Python
 
-Some gridlabd modules are ported to Python packages. A model loads one as gridlabd does, with `module NAME;`, and its objects work in `arras.Runner` simulations. Most are installed with `arras`; others are in their own distributions, named `arras-NAME`, in the repositories `arras-energy/arras-NAME`. When a model loads a module that no installed package provides, `arras` looks for the repository `arras-energy/arras-NAME` and, if it exists, installs it with `pip` into the running Python, so the first run that loads it needs the network (set `ARRAS_MODULE_INSTALL=0` to turn this off; see `arras.model.install_module()`). Users can also install a module's distribution ahead of time:
+Some gridlabd modules are ported to Python packages. A model loads one as gridlabd does, with `module NAME;`, and its objects work in `arras.Runner` simulations. Three are installed with `arras` (`powerflow`, `generators`, and `commercial`); the others are in their own distributions, named `arras-NAME`, in the repositories `arras-energy/arras-NAME`. When a model loads a module that no installed package provides, `arras` looks for the repository `arras-energy/arras-NAME` and, if it exists, installs it with `pip` into the running Python, so the first run that loads it needs the network (set `ARRAS_MODULE_INSTALL=0` to turn this off; see `arras.model.install_module()`). Users can also install a module's distribution ahead of time:
 
 ```bash
 pip install "arras-assert @ git+https://github.com/arras-energy/arras-assert"
 pip install "arras-climate @ git+https://github.com/arras-energy/arras-climate"
 pip install "arras-pypower @ git+https://github.com/arras-energy/arras-pypower"
+pip install "arras-residential @ git+https://github.com/arras-energy/arras-residential"
 pip install "arras-tape @ git+https://github.com/arras-energy/arras-tape"
 ```
 
@@ -260,7 +261,7 @@ See the [`commercial` documentation](https://arras-energy.github.io/arras/commer
 
 A distribution can provide other modules the same way, as an `arras.modules` entry point (see [`arras.model`](https://arras-energy.github.io/arras/arras/model.html)).
 
-The `residential` module models homes and their loads. It implements all of gridlabd's residential classes: `house` (gridlabd's `house_e`: the equivalent thermal parameter model of the indoor air and mass, the heating, cooling, and fan system, the thermostat, and a panel of circuits with breakers), the enduse loads attached to a house's panel (`ZIPload`, `appliance`, `waterheater`, `lights`, `plugload`, `occupantload`, `refrigerator`, `freezer`, `microwave`, `range`, `clotheswasher`, `dishwasher`, `dryer`, `evcharger`, `evcharger_det`, `thermal_storage`, all deriving from `residential_enduse`), and `rbsa`, a building load on a meter from RBSA load shapes. The classes gridlabd marks experimental keep its defects, which each class's documentation lists. A house takes its weather from a `climate` object and its circuit voltages from its parent `triplex_meter`, to which it adds its panel's loads for the `powerflow` solution. Implicit enduses need loadshapes, which `arras` does not model, so models set `residential::implicit_enduses` to `NONE`:
+The `residential` module (distribution `arras-residential`) models homes and their loads. It implements all of gridlabd's residential classes: `house` (gridlabd's `house_e`: the equivalent thermal parameter model of the indoor air and mass, the heating, cooling, and fan system, the thermostat, and a panel of circuits with breakers), the enduse loads attached to a house's panel (`ZIPload`, `appliance`, `waterheater`, `lights`, `plugload`, `occupantload`, `refrigerator`, `freezer`, `microwave`, `range`, `clotheswasher`, `dishwasher`, `dryer`, `evcharger`, `evcharger_det`, `thermal_storage`, all deriving from `residential_enduse`), and `rbsa`, a building load on a meter from RBSA load shapes. The classes gridlabd marks experimental keep its defects, which each class's documentation lists. A house takes its weather from a `climate` object and its circuit voltages from its parent `triplex_meter`, to which it adds its panel's loads for the `powerflow` solution. Implicit enduses need loadshapes, which `arras` does not model, so models set `residential::implicit_enduses` to `NONE`:
 
 ```
 module powerflow;
@@ -274,7 +275,7 @@ object triplex_meter {
 }
 ```
 
-See the [`residential` documentation](https://arras-energy.github.io/arras/residential.html) for the classes and the differences from gridlabd.
+See the [`residential` documentation](https://arras-energy.github.io/arras-residential) for the classes and the differences from gridlabd.
 
 ## Testing
 
@@ -288,9 +289,9 @@ pip install --no-deps "arras-assert @ git+https://github.com/arras-energy/arras-
 pytest --cov
 ```
 
-The tests of the module packages use the `assert`, `climate`, `pypower`, and `tape` modules, so `arras-assert`, `arras-climate`, `arras-pypower`, and `arras-tape` are installed for them; `--no-deps` keeps the `arras` of the working copy. The tests install nothing themselves (`conftest.py` turns module installs off). The modules' own tests are in [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert), [arras-energy/arras-climate](https://github.com/arras-energy/arras-climate), [arras-energy/arras-pypower](https://github.com/arras-energy/arras-pypower), and [arras-energy/arras-tape](https://github.com/arras-energy/arras-tape).
+The tests of the module packages use the `assert`, `climate`, `pypower`, and `tape` modules, so `arras-assert`, `arras-climate`, `arras-pypower`, and `arras-tape` are installed for them; `--no-deps` keeps the `arras` of the working copy. The tests install nothing themselves (`conftest.py` turns module installs off). The modules' own tests are in [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert), [arras-energy/arras-climate](https://github.com/arras-energy/arras-climate), [arras-energy/arras-pypower](https://github.com/arras-energy/arras-pypower), [arras-energy/arras-residential](https://github.com/arras-energy/arras-residential), and [arras-energy/arras-tape](https://github.com/arras-energy/arras-tape). No `arras` test loads `residential`, so `arras-residential` is not installed for them.
 
-See `src/arras/_test/README.md`, `src/powerflow/_test/README.md`, `src/generators/_test/README.md`, `src/commercial/_test/README.md`, and `src/residential/_test/README.md` for what the tests check. The coverage report for `main` is published at https://arras-energy.github.io/arras/coverage/.
+See `src/arras/_test/README.md`, `src/powerflow/_test/README.md`, `src/generators/_test/README.md`, and `src/commercial/_test/README.md` for what the tests check. The coverage report for `main` is published at https://arras-energy.github.io/arras/coverage/.
 
 ## Source Code Repositories
 
