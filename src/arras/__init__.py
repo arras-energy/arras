@@ -52,8 +52,8 @@ gridlabd modules in Python
 --------------------------
 Python packages implement some gridlabd modules. A model loads one with
 GLM `module NAME;` (`arras.model.Model.load_module()` finds it as an
-`arras.modules` entry point). The `powerflow`, `generators`,
-`commercial`, and `residential` packages are installed with `arras`.
+`arras.modules` entry point). The `powerflow`, `generators`, and
+`commercial` packages are installed with `arras`.
 Other modules are in their own distributions,
 named `arras-NAME`, in the repositories `arras-energy/arras-NAME`; when a
 model loads a module that no installed package provides,
@@ -76,6 +76,11 @@ repository exists (set `ARRAS_MODULE_INSTALL=0` to turn this off):
    `powerplant`, `powerline`, `relay`, `scada`, `shunt`, `transformer`,
    and `weather` classes, whose objects form a transmission network
    solved by the vendored PYPOWER power flow or optimal power flow
+-  `residential` (distribution `arras-residential`,
+   [documentation](https://arras-energy.github.io/arras-residential)): the
+   `house` class and its enduse loads (`ZIPload`, `waterheater`, `lights`,
+   `evcharger`, ...), and `rbsa`, whose objects model homes and their
+   loads on `powerflow` triplex meters
 -  `tape` (distribution `arras-tape`,
    [documentation](https://arras-energy.github.io/arras-tape)): players,
    shapers, recorders, collectors, histograms, and metrics collectors,
