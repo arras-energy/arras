@@ -25,13 +25,11 @@ network and no credentials, and finish in about a second. The repository's
 `conftest.py` sets `arras.model.Model.module_installer` to `None` in every
 test, so loading a module that no installed package provides installs
 nothing (`test_module_install.py` tests the installer with stand-ins for
-`git` and `pip`). The tests of the module packages (`src/powerflow/_test`,
-...) need the `assert`, `climate`, `pypower`, and `tape` modules, from the
-`arras-assert`, `arras-climate`, `arras-pypower`, and `arras-tape`
-distributions:
+`git` and `pip`). The `powerflow` tests (`src/powerflow/_test`)
+need the `climate`, `pypower`, and `tape` modules, from the
+`arras-climate`, `arras-pypower`, and `arras-tape` distributions:
 
-	pip install --no-deps "arras-assert @ git+https://github.com/arras-energy/arras-assert" \
-	    "arras-climate @ git+https://github.com/arras-energy/arras-climate" \
+	pip install --no-deps "arras-climate @ git+https://github.com/arras-energy/arras-climate" \
 	    "arras-pypower @ git+https://github.com/arras-energy/arras-pypower" \
 	    "arras-tape @ git+https://github.com/arras-energy/arras-tape"
 
@@ -312,10 +310,11 @@ property type of a test class with `get_*()` (units converted to the
 property's, hexadecimal integers, sets, booleans, quoted text),
 writing them with `set_*()` (enumeration keywords, booleans, notations),
 exact round trips, `notation()`, and the unit cache across classes of the
-same name. The `commercial`, `pypower`, and `residential` modules' tests
-(`arras-energy/arras-commercial`, `arras-energy/arras-pypower`,
-`arras-energy/arras-residential`) and the tests of `powerflow` and
-`generators` exercise the same code through their classes.
+same name. The `commercial`, `generators`, `pypower`, and `residential`
+modules' tests (`arras-energy/arras-commercial`,
+`arras-energy/arras-generators`, `arras-energy/arras-pypower`,
+`arras-energy/arras-residential`) and the tests of `powerflow` exercise
+the same code through their classes.
 
 Run it alone with:
 

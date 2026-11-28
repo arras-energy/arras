@@ -108,12 +108,13 @@ See the [`arras.runner` documentation](https://arras-energy.github.io/arras/arra
 
 ## gridlabd modules in Python
 
-Some gridlabd modules are ported to Python packages. A model loads one as gridlabd does, with `module NAME;`, and its objects work in `arras.Runner` simulations. Two are installed with `arras` (`powerflow` and `generators`); the others are in their own distributions, named `arras-NAME`, in the repositories `arras-energy/arras-NAME`. When a model loads a module that no installed package provides, `arras` looks for the repository `arras-energy/arras-NAME` and, if it exists, installs it with `pip` into the running Python, so the first run that loads it needs the network (set `ARRAS_MODULE_INSTALL=0` to turn this off; see `arras.model.install_module()`). Users can also install a module's distribution ahead of time:
+Some gridlabd modules are ported to Python packages. A model loads one as gridlabd does, with `module NAME;`, and its objects work in `arras.Runner` simulations. One is installed with `arras` (`powerflow`); the others are in their own distributions, named `arras-NAME`, in the repositories `arras-energy/arras-NAME`. When a model loads a module that no installed package provides, `arras` looks for the repository `arras-energy/arras-NAME` and, if it exists, installs it with `pip` into the running Python, so the first run that loads it needs the network (set `ARRAS_MODULE_INSTALL=0` to turn this off; see `arras.model.install_module()`). Users can also install a module's distribution ahead of time:
 
 ```bash
 pip install "arras-assert @ git+https://github.com/arras-energy/arras-assert"
 pip install "arras-climate @ git+https://github.com/arras-energy/arras-climate"
 pip install "arras-commercial @ git+https://github.com/arras-energy/arras-commercial"
+pip install "arras-generators @ git+https://github.com/arras-energy/arras-generators"
 pip install "arras-pypower @ git+https://github.com/arras-energy/arras-pypower"
 pip install "arras-residential @ git+https://github.com/arras-energy/arras-residential"
 pip install "arras-tape @ git+https://github.com/arras-energy/arras-tape"
@@ -216,32 +217,6 @@ The `powerflow` module solves the unbalanced three-phase power flow of a distrib
 
 Node loads (`power_X`, `current_X`, `shunt_X`, wye or delta, or the `constant_*` and ZIP loads of a `load`) are positive when they draw power. A link of the base class is a small resistance (`powerflow::default_resistance`) on each phase; a `line` takes its impedance from its configuration and length, and its shunt capacitance too when `powerflow::line_capacitance` is true. A `fuse` blows a phase whose current exceeds its `current_limit` and is replaced after its `mean_replacement_time`. See the [`powerflow` documentation](https://arras-energy.github.io/arras/powerflow.html) for the classes, the solver, and the differences from gridlabd.
 
-The `generators` module is being ported the same way, starting with `solar` arrays and the `inverter` objects that connect them to a powerflow `meter` or `triplex_meter`, then `battery`, `windturb_dg`, and `diesel_dg`. An inverter posts its output to its parent meter in each pass, so the powerflow solution includes it:
-
-```python
->>> from arras import Model, Runner
->>> m = Model()
->>> m.read_glm("""
-... clock { starttime "2020-06-01 12:00:00 UTC"; stoptime "2020-06-01 12:00:00 UTC"; }
-... module powerflow;
-... module generators;
-... object node { name n1; phases ABCN; nominal_voltage 2401.8; bustype SWING; }
-... object link { name l1; from n1; to m1; phases ABCN; }
-... object meter { name m1; phases ABCN; nominal_voltage 2401.8; }
-... object inverter { name inv; parent m1; inverter_type PWM; generator_mode CONSTANT_PF; generator_status ONLINE; rated_power 10 kVA; }
-... object solar {
-...     name pv; parent inv; SOLAR_TILT_MODEL PLAYERVALUE; Insolation 92.902 W/sf; area 1000 sf;
-...     panel_type SINGLE_CRYSTAL_SILICON; generator_mode SUPPLY_DRIVEN; generator_status ONLINE;
-... }
-... """)
->>> Runner(model=m).returncode
-0
->>> round(float(m.get_property("inv", "VA_Out").split("+")[0]))
-14969
-```
-
-The array gets its insolation from a `climate` object, or from the model in player mode as here; the inverter converts the DC power with its efficiency (0.9 for `PWM` by default). Legacy inverters in `CONSTANT_PF` mode and four-quadrant inverters in `CONSTANT_PF` and `CONSTANT_PQ` modes are ported, as are batteries (the internal model under an inverter and the legacy model on a meter), wind turbines driven by a `climate` object, and diesel generators in their constant-voltage and constant-PQ modes; the other modes, the other generators classes, and deltamode are to follow. See the [`generators` documentation](https://arras-energy.github.io/arras/generators.html) for the classes and the differences from gridlabd.
-
 A distribution can provide other modules the same way, as an `arras.modules` entry point (see [`arras.model`](https://arras-energy.github.io/arras/arras/model.html)).
 
 The `residential` module (distribution `arras-residential`) models homes and their loads. It implements all of gridlabd's residential classes: `house` (gridlabd's `house_e`: the equivalent thermal parameter model of the indoor air and mass, the heating, cooling, and fan system, the thermostat, and a panel of circuits with breakers), the enduse loads attached to a house's panel (`ZIPload`, `appliance`, `waterheater`, `lights`, `plugload`, `occupantload`, `refrigerator`, `freezer`, `microwave`, `range`, `clotheswasher`, `dishwasher`, `dryer`, `evcharger`, `evcharger_det`, `thermal_storage`, all deriving from `residential_enduse`), and `rbsa`, a building load on a meter from RBSA load shapes. The classes gridlabd marks experimental keep its defects, which each class's documentation lists. A house takes its weather from a `climate` object and its circuit voltages from its parent `triplex_meter`, to which it adds its panel's loads for the `powerflow` solution. Implicit enduses need loadshapes, which `arras` does not model, so models set `residential::implicit_enduses` to `NONE`:
@@ -272,21 +247,39 @@ object office {
 
 See the [`commercial` documentation](https://arras-energy.github.io/arras-commercial) for the classes and the differences from gridlabd.
 
+The `generators` module (distribution `arras-generators`) models distributed generation on `powerflow` networks: `solar` arrays and the `inverter` objects that connect them to a powerflow `meter` or `triplex_meter`, `battery`, `windturb_dg`, and `diesel_dg`. An inverter posts its output to its parent meter in each pass, so the powerflow solution includes it. The array gets its insolation from a `climate` object, or from the model in player mode as here; the inverter converts the DC power with its efficiency (0.9 for `PWM` by default):
+
+```
+module powerflow;
+module generators;
+object node { name n1; phases ABCN; nominal_voltage 2401.8; bustype SWING; }
+object link { name l1; from n1; to m1; phases ABCN; }
+object meter { name m1; phases ABCN; nominal_voltage 2401.8; }
+object inverter {
+    name inv; parent m1; inverter_type PWM; generator_mode CONSTANT_PF; generator_status ONLINE; rated_power 10 kVA;
+}
+object solar {
+    name pv; parent inv; SOLAR_TILT_MODEL PLAYERVALUE; Insolation 92.902 W/sf; area 1000 sf;
+    panel_type SINGLE_CRYSTAL_SILICON; generator_mode SUPPLY_DRIVEN; generator_status ONLINE;
+}
+```
+
+Legacy inverters in `CONSTANT_PF` mode and four-quadrant inverters in `CONSTANT_PF` and `CONSTANT_PQ` modes are ported, as are batteries (the internal model under an inverter and the legacy model on a meter), wind turbines driven by a `climate` object, and diesel generators in their constant-voltage and constant-PQ modes; the other modes, the other generators classes, and deltamode are to follow. See the [`generators` documentation](https://arras-energy.github.io/arras-generators) for the classes and the differences from gridlabd.
+
 ## Testing
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e . pytest pytest-cov
-pip install --no-deps "arras-assert @ git+https://github.com/arras-energy/arras-assert" \
-    "arras-climate @ git+https://github.com/arras-energy/arras-climate" \
+pip install --no-deps "arras-climate @ git+https://github.com/arras-energy/arras-climate" \
     "arras-pypower @ git+https://github.com/arras-energy/arras-pypower" \
     "arras-tape @ git+https://github.com/arras-energy/arras-tape"
 pytest --cov
 ```
 
-The tests of the module packages use the `assert`, `climate`, `pypower`, and `tape` modules, so `arras-assert`, `arras-climate`, `arras-pypower`, and `arras-tape` are installed for them; `--no-deps` keeps the `arras` of the working copy. The tests install nothing themselves (`conftest.py` turns module installs off). The modules' own tests are in [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert), [arras-energy/arras-climate](https://github.com/arras-energy/arras-climate), [arras-energy/arras-commercial](https://github.com/arras-energy/arras-commercial), [arras-energy/arras-pypower](https://github.com/arras-energy/arras-pypower), [arras-energy/arras-residential](https://github.com/arras-energy/arras-residential), and [arras-energy/arras-tape](https://github.com/arras-energy/arras-tape). No `arras` test loads `commercial` or `residential`, so `arras-commercial` and `arras-residential` are not installed for them.
+The `powerflow` tests use the `climate`, `pypower`, and `tape` modules, so `arras-climate`, `arras-pypower`, and `arras-tape` are installed for them; `--no-deps` keeps the `arras` of the working copy. The tests install nothing themselves (`conftest.py` turns module installs off). The modules' own tests are in [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert), [arras-energy/arras-climate](https://github.com/arras-energy/arras-climate), [arras-energy/arras-commercial](https://github.com/arras-energy/arras-commercial), [arras-energy/arras-generators](https://github.com/arras-energy/arras-generators), [arras-energy/arras-pypower](https://github.com/arras-energy/arras-pypower), [arras-energy/arras-residential](https://github.com/arras-energy/arras-residential), and [arras-energy/arras-tape](https://github.com/arras-energy/arras-tape). No `arras` test loads `assert`, `commercial`, `generators`, or `residential`, so `arras-assert`, `arras-commercial`, `arras-generators`, and `arras-residential` are not installed for them.
 
-See `src/arras/_test/README.md`, `src/powerflow/_test/README.md`, and `src/generators/_test/README.md` for what the tests check. The coverage report for `main` is published at https://arras-energy.github.io/arras/coverage/.
+See `src/arras/_test/README.md` and `src/powerflow/_test/README.md` for what the tests check. The coverage report for `main` is published at https://arras-energy.github.io/arras/coverage/.
 
 ## Source Code Repositories
 
