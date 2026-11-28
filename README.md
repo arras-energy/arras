@@ -113,6 +113,7 @@ Some gridlabd modules are ported to Python packages. A model loads one as gridla
 ```bash
 pip install "arras-assert @ git+https://github.com/arras-energy/arras-assert"
 pip install "arras-climate @ git+https://github.com/arras-energy/arras-climate"
+pip install "arras-pypower @ git+https://github.com/arras-energy/arras-pypower"
 pip install "arras-tape @ git+https://github.com/arras-energy/arras-tape"
 ```
 
@@ -173,7 +174,7 @@ The `tape` module (distribution `arras-tape`) plays values from files into a mod
 
 The file operations of gridlabd's separate `tape_file` module are part of the `tape` package; the `memory` and `plot` tape modes are not implemented. See the [`tape` documentation](https://arras-energy.github.io/arras-tape) for its classes `player`, `shaper`, `recorder`, `multi_recorder`, `collector`, `histogram`, `group_recorder`, `violation_recorder`, `metrics_collector`, `metrics_collector_writer`, and `multiplayer`, and the differences from gridlabd. 
 
-The `pypower` module describes a transmission network as PYPOWER case tables (buses, branches, generators, generator costs, DC lines) and solves its power flow, or optimal power flow, whenever its inputs change. Loads, powerplants, powerlines, transformers, shunts, and relays reduce detailed models to those tables, and Python functions in a controllers module can control them:
+The `pypower` module (distribution `arras-pypower`) describes a transmission network as PYPOWER case tables (buses, branches, generators, generator costs, DC lines) and solves its power flow, or optimal power flow, whenever its inputs change. Loads, powerplants, powerlines, transformers, shunts, and relays reduce detailed models to those tables, and Python functions in a controllers module can control them:
 
 ```python
 >>> from arras import Model, Runner
@@ -191,7 +192,7 @@ The `pypower` module describes a transmission network as PYPOWER case tables (bu
 (0.9741, 50.3)
 ```
 
-PYPOWER 5.1.16, the version gridlabd pins, is vendored in the package, so `arras` needs numpy and scipy. See the [`pypower` documentation](https://arras-energy.github.io/arras/pypower.html) for its classes `bus`, `branch`, `dcline`, `gen`, `gencost`, `geodata`, `load`, `powerplant`, `powerline`, `relay`, `scada`, `shunt`, `transformer`, and `weather`, the controllers module, and the differences from gridlabd.
+PYPOWER 5.1.16, the version gridlabd pins, is vendored in `arras` (the `powerflow` module uses it too), so `arras` needs numpy and scipy. See the [`pypower` documentation](https://arras-energy.github.io/arras-pypower) for its classes `bus`, `branch`, `dcline`, `gen`, `gencost`, `geodata`, `load`, `powerplant`, `powerline`, `relay`, `scada`, `shunt`, `transformer`, and `weather`, the controllers module, and the differences from gridlabd.
 
 The `powerflow` module solves the unbalanced three-phase power flow of a distribution network of nodes and links. Its first version implements the base classes `powerflow_object`, `node`, and `link`, then `fuse`, `line`, the `overhead_line`, `underground_line`, and `triplex_line` subclasses (matrices from conductors and spacing by Carson's equations), `transformer` and `regulator` (with automatic tap control), `switch` with `recloser` and `sectionalizer`, `capacitor`, `load`, and `meter`, the triplex classes (`triplex_node`, `triplex_meter`, `triplex_load`, with triplex lines and center-tapped transformers solved on split-phase buses), the weather-driven loads `zipload`, `triplex_zipload`, and `pqload`, `substation` (sequence or transmission voltages), `motor` (steady-state induction motors), `vfd` (variable frequency drives), `series_reactor`, `volt_var_control`, `frequency_gen`, `emissions`, `switch_coordinator`, `load_tracker`, `pole`, `pole_mount`, the `voltdump`, `currdump`, and `billdump` writers, and the library classes (line, transformer, and regulator configurations, spacings, conductors, pole configurations, and the settings of `restoration` and `power_metrics`) (impedance and capacitance matrices per mile); the other gridlabd powerflow classes ( loads, meters, ...) are to follow. gridlabd's Newton-Raphson solver is replaced by the vendored PYPOWER, given the network in phase coordinates (one bus per node phase, the full 3x3 link admittances), so unbalanced flows are solved without a sequence reduction. `solver_method` is `NR` (the default), `FD_XB`, `FD_BX`, or `DC`; `FBS` is deprecated and solved with NR:
 
@@ -282,13 +283,14 @@ python3 -m venv .venv && . .venv/bin/activate
 pip install -e . pytest pytest-cov
 pip install --no-deps "arras-assert @ git+https://github.com/arras-energy/arras-assert" \
     "arras-climate @ git+https://github.com/arras-energy/arras-climate" \
+    "arras-pypower @ git+https://github.com/arras-energy/arras-pypower" \
     "arras-tape @ git+https://github.com/arras-energy/arras-tape"
 pytest --cov
 ```
 
-The tests of the module packages use the `assert`, `climate`, and `tape` modules, so `arras-assert`, `arras-climate`, and `arras-tape` are installed for them; `--no-deps` keeps the `arras` of the working copy. The tests install nothing themselves (`conftest.py` turns module installs off). The modules' own tests are in [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert), [arras-energy/arras-climate](https://github.com/arras-energy/arras-climate), and [arras-energy/arras-tape](https://github.com/arras-energy/arras-tape).
+The tests of the module packages use the `assert`, `climate`, `pypower`, and `tape` modules, so `arras-assert`, `arras-climate`, `arras-pypower`, and `arras-tape` are installed for them; `--no-deps` keeps the `arras` of the working copy. The tests install nothing themselves (`conftest.py` turns module installs off). The modules' own tests are in [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert), [arras-energy/arras-climate](https://github.com/arras-energy/arras-climate), [arras-energy/arras-pypower](https://github.com/arras-energy/arras-pypower), and [arras-energy/arras-tape](https://github.com/arras-energy/arras-tape).
 
-See `src/arras/_test/README.md`, `src/pypower/_test/README.md`, `src/powerflow/_test/README.md`, `src/generators/_test/README.md`, `src/commercial/_test/README.md`, and `src/residential/_test/README.md` for what the tests check. The coverage report for `main` is published at https://arras-energy.github.io/arras/coverage/.
+See `src/arras/_test/README.md`, `src/powerflow/_test/README.md`, `src/generators/_test/README.md`, `src/commercial/_test/README.md`, and `src/residential/_test/README.md` for what the tests check. The coverage report for `main` is published at https://arras-energy.github.io/arras/coverage/.
 
 ## Source Code Repositories
 

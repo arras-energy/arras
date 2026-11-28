@@ -4,8 +4,7 @@
 Constants (phases, flags, bus types), runner access and messages (gridlabd
 `gl_error()`, `gld_object::error()`, ...), and the state that the module
 and each object keep between handler calls. Property values are read and
-written with the helpers of `pypower._common`, which are not specific to
-the `pypower` module.
+written with the helpers of `arras._values` (decision 1.18).
 """
 
 import re
@@ -16,9 +15,9 @@ from arras.exceptions import ArrasException
 from arras import exitcodes
 
 # pylint: disable=unused-import
-from pypower._common import (get_double, get_complex, get_text, set_double,
+from arras._values import (get_double, get_complex, get_text, set_double,
     set_complex, set_int, set_text, fmt, fmt_complex, text_to_complex, text_to_double)
-from pypower._common import get_int as _get_int
+from arras._values import get_int as _get_int
 
 MODULE = "powerflow"
 """Module name"""

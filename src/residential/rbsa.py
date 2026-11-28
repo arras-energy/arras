@@ -71,7 +71,7 @@ from typing import Any
 from ._base import prop, ResidentialClass
 from ._common import (TS_NEVER, TS_INVALID, TRL_PROVEN, MODULE, ResidentialError, module_state, object_state, msg, localtime,
     get_complex, get_double, cdiv, init_failed, sync_failed)
-from pypower._common import set_complex, set_double, get_text # pylint: disable=wrong-import-order
+from arras._values import set_complex, set_double, get_text # pylint: disable=wrong-import-order
 
 DT_WEEKDAY, DT_SATURDAY, DT_SUNDAY, DT_HOLIDAY, DT_SIZE = range(5)
 """Daytypes"""

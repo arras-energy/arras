@@ -25,12 +25,14 @@ network and no credentials, and finish in about a second. The repository's
 `conftest.py` sets `arras.model.Model.module_installer` to `None` in every
 test, so loading a module that no installed package provides installs
 nothing (`test_module_install.py` tests the installer with stand-ins for
-`git` and `pip`). The tests of the module packages (`src/pypower/_test`,
-...) need the `assert`, `climate`, and `tape` modules, from the
-`arras-assert`, `arras-climate`, and `arras-tape` distributions:
+`git` and `pip`). The tests of the module packages (`src/powerflow/_test`,
+...) need the `assert`, `climate`, `pypower`, and `tape` modules, from the
+`arras-assert`, `arras-climate`, `arras-pypower`, and `arras-tape`
+distributions:
 
 	pip install --no-deps "arras-assert @ git+https://github.com/arras-energy/arras-assert" \
 	    "arras-climate @ git+https://github.com/arras-energy/arras-climate" \
+	    "arras-pypower @ git+https://github.com/arras-energy/arras-pypower" \
 	    "arras-tape @ git+https://github.com/arras-energy/arras-tape"
 
 Tests that use
@@ -286,7 +288,8 @@ test_core.py
 
 Fast, self-contained tests of `arras._core`, the gridlabd core behavior
 that the module packages share (decision 1.16): runner access and
-messages (with a stand-in for the running `Runner`), C `printf` formats
+messages, including `gl_debug()` (with a stand-in for the running
+`Runner`), C `printf` formats
 including `%a`, `sscanf()`-style numbers, unit conversion, `to_double()`
 and `to_complex()`, `mktime()`, `to_timestamp()`, `localtime()`, the
 `dateformat` styles of `strtime()`, and `Prop` reading, formatting, and
@@ -297,3 +300,22 @@ same code through its classes.
 Run it alone with:
 
 	pytest src/arras/_test/test_core.py
+
+test_values.py
+--------------
+
+Fast, self-contained tests of `arras._values`, the property value helpers
+that the module packages share (decision 1.18): C division and square
+root, `text_to_double()` and `text_to_complex()` (units and the `j`, `i`,
+`d`, and `r` notations), `fmt()` and `fmt_complex()`, reading every
+property type of a test class with `get_*()` (units converted to the
+property's, hexadecimal integers, sets, booleans, quoted text),
+writing them with `set_*()` (enumeration keywords, booleans, notations),
+exact round trips, `notation()`, and the unit cache across classes of the
+same name. The `pypower` module's tests (`arras-energy/arras-pypower`) and
+the tests of `powerflow`, `generators`, `commercial`, and `residential`
+exercise the same code through their classes.
+
+Run it alone with:
+
+	pytest src/arras/_test/test_values.py

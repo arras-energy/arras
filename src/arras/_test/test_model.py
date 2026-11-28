@@ -661,7 +661,7 @@ def test_json_globals(caplog):
 
 def test_gridlabd_json(monkeypatch):
     """JSON written by gridlabd 4.3.11 (see data/README.md), read with the
-    classes in the file: the installed `pypower` package publishes the
+    classes in the file: an installed `pypower` package publishes the
     current module's classes, which differ from 4.3.11's (`gen.mu_Pmax` is
     in `pu./MW`, not `pu/MW`), so its entry point is left out"""
     monkeypatch.setattr(arras.model, "module_entry_point", lambda name: None)

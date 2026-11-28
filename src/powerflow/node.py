@@ -299,7 +299,7 @@ class Node(PowerflowObject):
         """Write the voltages of the bus slots (0 for a slot taken out of
         the network); `True` when one changed by more than
         `maximum_voltage_error`"""
-        from pypower._common import notation # pylint: disable=import-outside-toplevel
+        from arras._values import notation # pylint: disable=import-outside-toplevel
         maxerr = get_double(model, name, "maximum_voltage_error")
         changed = False
         for slot, value in values.items():

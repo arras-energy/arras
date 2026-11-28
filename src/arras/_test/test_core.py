@@ -49,6 +49,8 @@ class FakeRunner: # pylint: disable=too-few-public-methods
         self.lines.append(("verbose", message))
     def output(self, message):
         self.lines.append(("output", message))
+    def _debug(self, message):
+        self.lines.append(("debug", message))
     def setexitcode(self, code):
         self.code = code
 
@@ -70,9 +72,10 @@ def test_messages(running):
     _core.gl_warning("w")
     _core.gl_verbose("v")
     _core.gl_output("o")
+    _core.gl_debug("d")
     assert running.code is None
     _core.gl_error("e")
-    assert running.lines == [("warning", "w"), ("verbose", "v"), ("output", "o"), ("error", "e")]
+    assert running.lines == [("warning", "w"), ("verbose", "v"), ("output", "o"), ("debug", "d"), ("error", "e")]
     assert running.code == exitcodes.RUNERR
 
 def test_hexfloat():

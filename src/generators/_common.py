@@ -5,7 +5,7 @@ Constants, runner access and messages (gridlabd `gl_error()`,
 `gld_object::error()`, ...), C arithmetic, access to the properties of
 other objects, and the state that each object keeps between its event
 handlers. Property values are read and written with the helpers of
-`pypower._common`, which are not specific to the `pypower` module.
+`arras._values` (decision 1.18).
 """
 
 import math
@@ -17,9 +17,9 @@ from arras.exceptions import ArrasException
 from arras import exitcodes
 
 # pylint: disable=unused-import
-from pypower._common import (get_double, get_complex, get_text, set_double,
+from arras._values import (get_double, get_complex, get_text, set_double,
     set_complex, set_int, set_text, fmt, fmt_complex, text_to_double, notation, fdiv, csqrt)
-from pypower._common import get_int as _get_int
+from arras._values import get_int as _get_int
 
 MODULE = "generators"
 """Module name"""
