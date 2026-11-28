@@ -312,10 +312,11 @@ property type of a test class with `get_*()` (units converted to the
 property's, hexadecimal integers, sets, booleans, quoted text),
 writing them with `set_*()` (enumeration keywords, booleans, notations),
 exact round trips, `notation()`, and the unit cache across classes of the
-same name. The `commercial`, `pypower`, and `residential` modules' tests
-(`arras-energy/arras-commercial`, `arras-energy/arras-pypower`,
-`arras-energy/arras-residential`) and the tests of `powerflow` and
-`generators` exercise the same code through their classes.
+same name. The `commercial`, `generators`, `pypower`, and `residential`
+modules' tests (`arras-energy/arras-commercial`,
+`arras-energy/arras-generators`, `arras-energy/arras-pypower`,
+`arras-energy/arras-residential`) and the tests of `powerflow` exercise
+the same code through their classes.
 
 Run it alone with:
 

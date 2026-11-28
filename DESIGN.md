@@ -1,4 +1,4 @@
-# arras-energy/arras — package design (draft 9)
+# arras-energy/arras — package design (draft 10)
 
 Status: decisions recorded from the code as merged through #16, 2026-11-23;
 modules and solver dispatch (`arras.module`, #22) added 2026-11-23;
@@ -20,7 +20,8 @@ the `tape` module moved to `arras-energy/arras-tape`, and the gridlabd core help
 the `climate` module moved to `arras-energy/arras-climate`, and the module packages that use it import it only for models that have climate objects (decisions 1.14, 1.17, group 9, #93), 2026-11-28;
 the `pypower` module moved to `arras-energy/arras-pypower`, and the property value helpers and the vendored PYPOWER that other module packages used from it moved to `arras._values` and `arras._pypower` (decisions 1.14, 1.18, 1.19, group 11, #95), 2026-11-28;
 the `residential` module moved to `arras-energy/arras-residential` (decisions 1.14, 1.17, 1.18, group 15, #97), 2026-11-28 (draft 8);
-the `commercial` module moved to `arras-energy/arras-commercial` (decisions 1.14, 1.16, 1.17, 1.18, group 14, #99), 2026-11-28 (draft 9)
+the `commercial` module moved to `arras-energy/arras-commercial` (decisions 1.14, 1.16, 1.17, 1.18, group 14, #99), 2026-11-28 (draft 9);
+the `generators` module moved to `arras-energy/arras-generators` (decisions 1.14, 1.17, 1.18, group 13, #101), 2026-11-28 (draft 10)
 
 ## Purpose
 
@@ -34,8 +35,8 @@ GridLAB-D. It provides:
   units (`arras.units`), models with GLM and JSON input and output
   (`arras.model`), and modules with the solvers that keep the clock
   synchronized (`arras.module`); and
-- gridlabd modules implemented in Python, each a top-level package under
-  `src/` (`powerflow` and `generators`, decision groups 12 and 13), and
+- the gridlabd `powerflow` module implemented in Python, a top-level
+  package under `src/` (decision group 12), and
   the installation of modules that are in their own distributions,
   `arras-NAME` (1.14): `assert` in
   [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert)
@@ -45,7 +46,9 @@ GridLAB-D. It provides:
   [arras-energy/arras-tape](https://github.com/arras-energy/arras-tape)
   (group 10), `pypower` in
   [arras-energy/arras-pypower](https://github.com/arras-energy/arras-pypower)
-  (group 11), `commercial` in
+  (group 11), `generators` in
+  [arras-energy/arras-generators](https://github.com/arras-energy/arras-generators)
+  (group 13), `commercial` in
   [arras-energy/arras-commercial](https://github.com/arras-energy/arras-commercial)
   (group 14), and `residential` in
   [arras-energy/arras-residential](https://github.com/arras-energy/arras-residential)
@@ -76,7 +79,7 @@ writes.
 Reference version: gridlabd `master` at 076e78a (2026-08-16). Every
 "Differences from gridlabd" section in the module docstrings is stated
 against that commit; the `assert` package's (now in `arras-assert`) are
-stated against that commit with the gridlabd `assert-fixes` branch (8.4); the `climate`, `tape`, `pypower`, `commercial`, and `residential` packages' (now in `arras-climate`, `arras-tape`, `arras-pypower`, `arras-commercial`, and `arras-residential`) against that commit.
+stated against that commit with the gridlabd `assert-fixes` branch (8.4); the `climate`, `tape`, `pypower`, `generators`, `commercial`, and `residential` packages' (now in `arras-climate`, `arras-tape`, `arras-pypower`, `arras-generators`, `arras-commercial`, and `arras-residential`) against that commit.
 
 ## Decisions settled
 
@@ -104,11 +107,11 @@ PRs can cite "decision 4.3".
 | 1.11 | Source layout is `src/arras/`; tests are in `src/arras/_test/` with their data in `src/arras/_test/data/` and a README for each. A gridlabd module package (1.13) follows the same layout in `src/NAME/` (`src/NAME/_test/`, `src/NAME/_test/data/`); its test file names do not repeat those of other packages, because the test folders are not packages. (Edited 2026-11-24, #49.) |
 | 1.12 | `arras` does not depend on gridlabd folders or files (`/usr/local/opt/gridlabd`, `GLD_*`, `GLTEMP`, `~/.gridlabd`, `/tmp/gridlabd-*`). `arras.folders` gives three folders: the package folder (`PACKAGEDIR`, where Python imports `arras` from) for files installed with `arras`; the user folder (`ARRAS_USERDIR`, else `~/.arras`, with `share`, `lib`, `include`, `var`, and `tmp` subfolders) for files installed at runtime and shared by all models; and the working folder for project files. Files are searched in the working folder, the user `share` folder, the folders listed in `GLPATH` (optional, separated by `;` or `os.pathsep`), then the package folder. No folder is created unless code asks for it. (2026-11-24, #47) |
 | 1.13 | A gridlabd module implemented in Python is a top-level package named for the module, in `src/NAME/`, installed with the `arras` distribution, or in a distribution of its own (1.14). It registers itself in the `arras.modules` entry point group (`[project.entry-points."arras.modules"]` in `pyproject.toml`) with a function `load(model)`, which `Model.load_module()` calls (6.15). The package registers the module in `Module.registry`, its classes in `Class.registry` with the properties gridlabd publishes, and its globals in the model. Object behavior comes from class event handlers `python:NAME.FUNCTION` (2.6), since the runner gives objects behavior only through handlers. A module name that is a Python keyword (`assert`) is imported with `importlib.import_module()`. Other distributions can provide modules the same way. (2026-11-24, #49; edited 2026-11-28 for 1.14) |
-| 1.14 | A gridlabd module can be a distribution of its own, named `arras-NAME`, in the repository `arras-energy/arras-NAME`, with the top-level package `NAME` and the `arras.modules` entry point `NAME`, and with the same layout, design document, documentation, tests, CI, and coverage as `arras` (in `src/NAME/`, published at `https://arras-energy.github.io/arras-NAME`). It depends on `arras` (`arras @ git+https://github.com/arras-energy/arras`). When a model loads a module that no installed distribution provides, `arras` installs `arras-NAME` if the repository exists (6.17). `assert` is the first module moved to its own distribution, `arras-assert` (2026-11-28); its decisions moved with it (group 8). `tape` followed, as `arras-tape` (2026-11-28, #91; group 10); what other module packages used from it moved to `arras._core` (1.16). `climate` followed, as `arras-climate` (2026-11-28, #93; group 9); the module packages that use it import it only for models that have climate objects (1.17). `pypower` followed, as `arras-pypower` (2026-11-28, #95; group 11); what other module packages used from it moved to `arras._values` (1.18) and `arras._pypower` (1.19). `residential` followed, as `arras-residential` (2026-11-28, #97; group 15); no other module package imports it, so nothing moved into `arras`, and `powerflow` keeps its side of the coupling with houses (15.5 there). `commercial` followed, as `arras-commercial` (2026-11-28, #99; group 14); no other module package imports it, so nothing moved into `arras`; it asks `powerflow._common.isa()` about its powerflow parents, so `powerflow` keeps that function for it. (2026-11-28, #89; edited 2026-11-28, #91, #93, #95, #97, #99) |
+| 1.14 | A gridlabd module can be a distribution of its own, named `arras-NAME`, in the repository `arras-energy/arras-NAME`, with the top-level package `NAME` and the `arras.modules` entry point `NAME`, and with the same layout, design document, documentation, tests, CI, and coverage as `arras` (in `src/NAME/`, published at `https://arras-energy.github.io/arras-NAME`). It depends on `arras` (`arras @ git+https://github.com/arras-energy/arras`). When a model loads a module that no installed distribution provides, `arras` installs `arras-NAME` if the repository exists (6.17). `assert` is the first module moved to its own distribution, `arras-assert` (2026-11-28); its decisions moved with it (group 8). `tape` followed, as `arras-tape` (2026-11-28, #91; group 10); what other module packages used from it moved to `arras._core` (1.16). `climate` followed, as `arras-climate` (2026-11-28, #93; group 9); the module packages that use it import it only for models that have climate objects (1.17). `pypower` followed, as `arras-pypower` (2026-11-28, #95; group 11); what other module packages used from it moved to `arras._values` (1.18) and `arras._pypower` (1.19). `residential` followed, as `arras-residential` (2026-11-28, #97; group 15); no other module package imports it, so nothing moved into `arras`, and `powerflow` keeps its side of the coupling with houses (15.5 there). `commercial` followed, as `arras-commercial` (2026-11-28, #99; group 14); no other module package imports it, so nothing moved into `arras`; it asks `powerflow._common.isa()` about its powerflow parents, so `powerflow` keeps that function for it. `generators` followed, as `arras-generators` (2026-11-28, #101; group 13); no other module package imports it, so nothing moved into `arras`; it asks `powerflow._common.isa()` about its powerflow parents and posts its outputs to their accumulators, so `powerflow` keeps both for it. With it, `powerflow` is the only module package installed with `arras`. (2026-11-28, #89; edited 2026-11-28, #91, #93, #95, #97, #99, #101) |
 | 1.15 | The find-language subset that names objects by header values (formerly `assert._find`, 8.6) is `arras._find` (`find(model, spec)`, `FindError`), used by `arras-tape` (10.8) and by `arras-assert`. It stays private (not in the documentation) until open question 6 decides whether it becomes public as part of `arras.model` and serves the `FIND` pseudo-global. (2026-11-28, #89) |
 | 1.16 | The gridlabd core behavior that the module packages share, formerly in `tape._common`, is `arras._core`: runner access and messages (`gl_error()` with `Runner.setexitcode()`, 2.14), C `printf` formats including `%a`, `sscanf()`-style numbers, unit conversion, local time and timestamps as `gl_strtime()` and `gl_mktime()` write and read them, the `convert_to_*()` conversions, and `Prop`, a property or global read and written as `gl_get_value()` and `gl_set_value()` do it; errors raise `CoreError`. `pypower` (`_weather`, `scada`; in `arras-pypower` since #95), `powerflow` (`zipload`, `scheduled_load`), and `commercial` (`_common`; in `arras-commercial` since #99) import it, so they do not depend on `arras-tape`; `tape._common` imports it, and `tape.TapeError` is `CoreError`, so the tape classes catch the errors of `Prop` as before. The code moved unchanged except the error class and the message of `runner()`, which no longer names `tape`. It stays private (not in the documentation), as `arras._find` (1.15). (2026-11-28, #91) |
-| 1.17 | A module package installed with `arras` may use a module that is in its own distribution (1.14) only for models that load that module: it imports the other package inside the functions that handle that module's objects, never at the top of a file, and the `arras` distribution does not list it as a dependency. A model that has objects of a module has loaded it, and loading it installed its distribution (6.17), so the import succeeds whenever it runs. `generators` (`solar.initialized()`, for a parent or weather object of class `climate`), `residential` (`house.init_climate()`, `house.weather()`; in `arras-residential` since #97), and `commercial` (`office.solar()`; in `arras-commercial` since #99) import `climate` this way. The tests of those packages load `module climate;`, so `arras-climate` is a test dependency (installed by CI with `--no-deps`, as `arras-assert` and `arras-tape`); the weather and reference files they read are copied to `src/generators/_test/data/` (its README records them), since a distribution's test data is not installed with it (`arras-residential` and `arras-commercial` have their own copies of the Yakima TMY3 file since #97 and #99). (2026-11-28, #93; edited 2026-11-28, #97, #99) |
-| 1.18 | The property value helpers that the module packages share, formerly in `pypower._common`, are `arras._values`: `get_double()`, `get_complex()`, `get_int()`, `get_text()` (a property's value as a number in its own unit, or as text), `set_double()`, `set_complex()`, `set_int()`, `set_text()` (written as text that reads back exactly, with gridlabd's complex notations), `text_to_double()`, `text_to_complex()`, `fmt()`, `fmt_complex()`, `notation()`, and the C arithmetic `fdiv()` and `csqrt()`. `powerflow`, `generators`, `commercial` (in `arras-commercial` since #99), and `residential` (in `arras-residential` since #97) import them at the top of their `_common` modules, so they cannot depend on `arras-pypower` (1.17); `pypower._common` imports them, so the `pypower` classes use them as before. The code moved unchanged. `gl_debug()`, which `residential` used from `pypower._common`, is added to `arras._core` (1.16). It stays private (not in the documentation), as `arras._core`; its tests are `src/arras/_test/test_values.py`. (2026-11-28, #95) |
+| 1.17 | A module package installed with `arras` may use a module that is in its own distribution (1.14) only for models that load that module: it imports the other package inside the functions that handle that module's objects, never at the top of a file, and the `arras` distribution does not list it as a dependency. A model that has objects of a module has loaded it, and loading it installed its distribution (6.17), so the import succeeds whenever it runs. `generators` (`solar.initialized()`, for a parent or weather object of class `climate`; in `arras-generators` since #101), `residential` (`house.init_climate()`, `house.weather()`; in `arras-residential` since #97), and `commercial` (`office.solar()`; in `arras-commercial` since #99) import `climate` this way. The tests of those packages load `module climate;`, so `arras-climate` is a test dependency (installed by CI with `--no-deps`, as `arras-assert` and `arras-tape`); the weather and reference files they read were copied to `src/generators/_test/data/` (its README records them), since a distribution's test data is not installed with it (`arras-residential` and `arras-commercial` have their own copies of the Yakima TMY3 file since #97 and #99, and the folder moved to `arras-generators` with the package in #101). The `powerflow` test that loads `module climate;` (`test_powerflow_building.py`) reads no weather file. (2026-11-28, #93; edited 2026-11-28, #97, #99, #101) |
+| 1.18 | The property value helpers that the module packages share, formerly in `pypower._common`, are `arras._values`: `get_double()`, `get_complex()`, `get_int()`, `get_text()` (a property's value as a number in its own unit, or as text), `set_double()`, `set_complex()`, `set_int()`, `set_text()` (written as text that reads back exactly, with gridlabd's complex notations), `text_to_double()`, `text_to_complex()`, `fmt()`, `fmt_complex()`, `notation()`, and the C arithmetic `fdiv()` and `csqrt()`. `powerflow`, `generators` (in `arras-generators` since #101), `commercial` (in `arras-commercial` since #99), and `residential` (in `arras-residential` since #97) import them at the top of their `_common` modules, so they cannot depend on `arras-pypower` (1.17); `pypower._common` imports them, so the `pypower` classes use them as before. The code moved unchanged. `gl_debug()`, which `residential` used from `pypower._common`, is added to `arras._core` (1.16). It stays private (not in the documentation), as `arras._core`; its tests are `src/arras/_test/test_values.py`. (2026-11-28, #95) |
 | 1.19 | The vendored PYPOWER 5.1.16 (formerly `pypower._pypower`, 11.2) is `arras._pypower`, because `powerflow.solver` (12.3) and `pypower.solver` (in `arras-pypower`) both call it. Its files changed only in their package path (`src/arras/_pypower/README.md`). The top-level package `pypower` is still PYPOWER's import name, so PYPOWER still cannot be a dependency of either distribution. numpy and scipy stay dependencies of `arras`; `arras-pypower` gets them through `arras`. It is private (not in the documentation) and not covered by the coverage report, as before. (2026-11-28, #95) |
 
 ### 2. Command line and runner (`main`, `runner`, `exitcodes`, `exceptions`)
@@ -336,19 +339,21 @@ The `pypower` package and its decisions moved to its own distribution (1.14, #95
 | 12.9 | Not modeled in this step: deltamode, faults and reliability (`fault_check`, `restoration`), frequency measurement, GFA, DER violation tests, violation recording, `service_status`, link ratings and limit checks, the matrix dumps, the solver profiler, the external LU solver, and `solver_py`. Their globals and properties are published so that models that set them load. |
 | 12.10 | gridlabd's powerflow autotests all use classes that are not ported yet, so the tests use a stand-in line class registered by the tests (`test_line`, IEEE 13-node feeder configuration 601) and compare the node voltages of unbalanced feeders with an independent fixed-point solution of the nodal equations written in the tests (no PYPOWER). The autotests are to be ported with the classes they use. The `arras` model tests that use `powerflow` as the name of a stand-in module (`src/arras/_test/test_model.py`) do not call the package's entry point. |
 
-### 13. The `generators` module (`src/generators/`, #62)
+### 13. The `generators` module (moved to `arras-energy/arras-generators`, 2026-11-28; was `src/generators/`, #62)
+
+The `generators` package and its decisions moved to its own distribution (1.14, #101). The decision numbers are kept there, so citations of "decision 13.3" in this document and in the code of both repositories still name the same decision. No other `arras` package imports `generators`, so nothing of it stays in `arras`; `generators` asks `powerflow._common.isa()` about its parents of `powerflow` classes, reads their voltages and `service_status`, and adds its outputs to their accumulators (`current_X`, `current_12`, `prerotated_current_X`, `power_X`, `power_12`; 13.3, 13.9 there), so a change to those goes with a change in `arras-generators`.
 
 | # | Decision |
 |---|---|
-| 13.1 | The package reproduces gridlabd's `module/generators` class by class. The first step (2026-11-27) has the classes a photovoltaic system needs in event mode, `inverter` and `solar`, registered in that order; the second step (2026-11-28, 13.9) adds `diesel_dg`, `windturb_dg`, and `battery`, and the five are registered in gridlabd's relative order (`diesel_dg`, `windturb_dg`, `inverter`, `battery`, `solar`; gridlabd registers twelve; listed under Differences from gridlabd, 1.4), with the published property names, types, units, keywords (reverse publication order, 8.1), the defaults that the C++ `create()` functions set, descriptions, `PC_PRETOPDOWN|PC_BOTTOMUP|PC_POSTTOPDOWN|PC_AUTOLOCK`, and `TRL_PROOF`; and the module globals of `init.cpp` (`generators::message_flags`, `enable_subsecond_models`, `deltamode_timestep`). One module per class, private helpers in `_common.py`. Every published property is published, deltamode ones included, so that models that set them load. |
-| 13.2 | Each class has `on_init`, `on_presync`, `on_sync`, and `on_postsync` handlers `python:generators.EVENT`, which dispatch on the object's class. A `GL_THROW()` or `throw` in the C++ `init()` or a sync function becomes the message of `INIT_CATCHALL()` or `SYNC_CATCHALL()` (`init_CLASS(obj=ID;NAME): message`) and fails the object (`False`, `TS_INVALID`). The state that the C++ objects keep in unpublished members is kept per model and object name. An object waits (init result 2) for a generators parent or a climate `weather` object that has not been initialized; objects of other packages count as initialized. |
-| 13.3 | An inverter posts its output to its parent meter's accumulators the way gridlabd does it, by adding to the property values: currents (`current_A` ... `current_C`, or `current_12`) for the legacy types, powers (`power_A` ... `power_C`, or `power_12`) for four-quadrant, in the bottom-up pass, and removes them in the post-top-down pass. The `powerflow` module solves the network in its module `sync` solver after the objects' bottom-up pass (12.5), so each solution includes the outputs, as gridlabd's NR solver does when the swing node synchronizes; the values are written with 17 significant digits, so the parent's accumulators return to their values after each pass to the last bit that double arithmetic keeps. A `solar` object writes its output voltage and current to its inverter's `V_In` and `I_In`. |
-| 13.4 | gridlabd's `sync_solar()` and `sync_inverter()` set the object's clock after the bottom-up pass (`clockpass`), not at the commit; the clock that the classes read as `t0` is kept in the object state and moved the same way, so `solar`'s `FLATPLATE` temperature history skips the second time step and, with more than one pass in a time step, uses the current temperature instead of an average, as in gridlabd. |
-| 13.5 | gridlabd's arithmetic is kept where it changes results: a `complex` compared with a number compares its magnitude (`source/complex.h`), so a four-quadrant output's sign test and the multipoint thresholds use magnitudes; `TWO_PULSE` has the value of an unset type and becomes `PWM`; the static-weather insolation takes the cosine of the tilt angle in degrees as radians; `solar`'s `wind_speed` (mph) holds the climate's m/s value, which `FLATPLATE` converts from mph; `P_Out` (kW) holds watts; the battery power term (`power_A` ... `power_C`) is added to the four-quadrant efficiency-weighted input; C division and `acos()` give infinities and NaN. The base class losses of `power_electronics` are placeholders that return 0 in gridlabd, so the loss factors are 1. |
-| 13.6 | Not ported in this step, each failing at init with a message that names it: the four-quadrant modes `VOLT_VAR`, `VOLT_VAR_FREQ_PWR`, `LOAD_FOLLOWING`, `GROUP_LOAD_FOLLOWING`, and `VOLTAGE_SOURCE`, power-factor regulation (`pf_reg`), the IEEE 1547 checks, and deltamode with `generators::enable_subsecond_models` (an object with the `DELTAMODE` flag gets gridlabd's warnings otherwise). The legacy `CONSTANT_PQ`, `CONSTANT_V`, and `SUPPLY_DRIVEN` modes throw in the bottom-up pass, as in gridlabd ("not supported at this time"). The other classes are to follow (open question 13). |
-| 13.7 | Fixed or defined and listed (1.4): `VSI_Rfilter` and `VSI_Xfilter` are separate values (gridlabd publishes the `double` members as `complex`, so they overlap); a parent is in service unless its `service_status` is `OUT_OF_SERVICE` (gridlabd compares the stored value with 1, and `arras`'s `triplex_meter` keywords give `IN_SERVICE` another value); an `OFFLINE` legacy inverter clears the currents it posted (gridlabd keeps subtracting them from the parent at every pass). |
-| 13.8 | The gridlabd autotests that use these classes and the Yakima weather file (in `src/generators/_test/data/`, found through `GLPATH`) are ported to `src/generators/_test/data/` by `port_autotests.py`, with the schedules replaced by players and the four-quadrant tests' `const_pq_meter` connected by a link instead of being a child of node 645, since `arras` meters measure the current through the links of their top node (see Known issues). `solar` is also checked against the `Insolation` that gridlabd `solar` objects recorded for the climate reference files (`src/generators/_test/data/reference/`, made with a gridlabd build of master 076e78a). (Edited 2026-11-28, #93: the weather and reference files were in `src/climate/_test/data/`; they are copied from `arras-climate`, 1.17.) |
-| 13.9 | The second step ports `battery` (50 properties), `windturb_dg` (65), and `diesel_dg` (282), with the same registration, handlers, and quirks as 13.1 to 13.5. `battery` has the internal model (parent an inverter: the state of charge follows the inverter's DC power with the Li-ion or lead-acid voltage curve, and is written to the inverter's `battery_soc`) and the legacy model (parent a three-phase meter, a triplex meter, an inverter, or none: `CONSTANT_PQ`, `POWER_DRIVEN`, the split-phase hybrid and temperature modes, and the `CONSTANT_V` energy model), posting currents as in 13.3; a negative initial `Energy` is drawn with Python's `random.gauss`. `windturb_dg` has the turbine presets, the air density and wind adjustment, the Cp curves (general, Vestas V82 table, calculated), induction and synchronous generators in `CONSTANTE`, `CONSTANTP`, and `CONSTANTPQ`, and a climate object or static weather; its duplicate published names (`Pconv`/`pconv` and seven others) are written together, and it posts to `prerotated_current_X` with every solver method, since `arras` solves FBS with NR (12.4), so the FBS autotest gives gridlabd's FBS results. `diesel_dg` has the engine formulas and a synchronous generator in `CONSTANTE` and `CONSTANTPQ` whose currents overwrite its parent's `current_X`, as in gridlabd; `CONSTANTP` and `DYN_SYNCHRONOUS` (deltamode) fail at init with messages that name them. The autotests `test_diesel_dg`, `test_windturbine_NR`, and `test_windturbine_FBS` are ported (13.8); the windturbine CSV weather's wind column is divided by 0.44704 in the ported copy, because `arras` climate converts CSV wind speeds from mph to m/s (9.9) while gridlabd copies the number. `test_fqm_constant_pq` is not ported: its feeder does not converge in `arras` NR (#72), and its meter is a child of a node (#65). |
+| 13.1 | Moved to [arras-energy/arras-generators](https://github.com/arras-energy/arras-generators) `DESIGN.md`, decision 13.1 there (2026-11-28, 1.14). |
+| 13.2 | Moved to [arras-energy/arras-generators](https://github.com/arras-energy/arras-generators) `DESIGN.md`, decision 13.2 there (2026-11-28, 1.14). |
+| 13.3 | Moved to [arras-energy/arras-generators](https://github.com/arras-energy/arras-generators) `DESIGN.md`, decision 13.3 there (2026-11-28, 1.14). |
+| 13.4 | Moved to [arras-energy/arras-generators](https://github.com/arras-energy/arras-generators) `DESIGN.md`, decision 13.4 there (2026-11-28, 1.14). |
+| 13.5 | Moved to [arras-energy/arras-generators](https://github.com/arras-energy/arras-generators) `DESIGN.md`, decision 13.5 there (2026-11-28, 1.14). |
+| 13.6 | Moved to [arras-energy/arras-generators](https://github.com/arras-energy/arras-generators) `DESIGN.md`, decision 13.6 there (2026-11-28, 1.14). |
+| 13.7 | Moved to [arras-energy/arras-generators](https://github.com/arras-energy/arras-generators) `DESIGN.md`, decision 13.7 there (2026-11-28, 1.14). |
+| 13.8 | Moved to [arras-energy/arras-generators](https://github.com/arras-energy/arras-generators) `DESIGN.md`, decision 13.8 there (2026-11-28, 1.14). |
+| 13.9 | Moved to [arras-energy/arras-generators](https://github.com/arras-energy/arras-generators) `DESIGN.md`, decision 13.9 there (2026-11-28, 1.14). |
 
 ### 14. The `commercial` module (moved to `arras-energy/arras-commercial`, 2026-11-28; was `src/commercial/`, #63)
 
@@ -420,6 +425,8 @@ src/arras/
 # moved: src/pypower/ is in arras-energy/arras-pypower (distribution
 # arras-pypower, decision group 11), installed by install_module() (6.17);
 # its src/pypower/_pypower/ is src/arras/_pypower/ (1.19)
+# moved: src/generators/ is in arras-energy/arras-generators (distribution
+# arras-generators, decision group 13), installed by install_module() (6.17)
 
 src/powerflow/     gridlabd powerflow module, first step (decision group 12), entry point powerflow:load
   README.md        class hierarchy diagram and class table
@@ -465,15 +472,6 @@ src/powerflow/     gridlabd powerflow module, first step (decision group 12), en
   _base.py         PowerflowClass: registration
   _test/           pytest tests; conftest.py (test_line stand-in, independent reference solution)
     data/          unbalanced_feeder.glm
-
-src/generators/    gridlabd generators module, first and second steps (decision group 13), entry point generators:load
-  __init__.py      package docs; load(model), classes(), init/presync/sync/postsync(name,t)
-  inverter.py      Inverter: class inverter (legacy CONSTANT_PF, four-quadrant CONSTANT_PF and CONSTANT_PQ)
-  solar.py         Solar: class solar (climate or player insolation, base efficiency and flat plate models)
-  _common.py       constants, messages, state, values, posting to the parent, BEHAVIORS
-  _test/           pytest tests; conftest.py (GLPATH to the test data)
-    data/          ported autotests, the Yakima TMY3 file, and the solar reference files (copied from arras-climate, 1.17)
-    data/          gridlabd generators autotests ported to arras, their players, port_autotests.py
 ```
 
 Dependencies between modules (`runner` imports `model` when a `Runner`
@@ -507,34 +505,26 @@ flowchart LR
   powerflow --> values
   powerflow --> vendored
   powerflow --> core
-  generators --> model
-  generators --> module
-  generators --> oclass
-  generators --> runner
-  generators --> values
-  generators --> powerflow
-  generators -.-> climate
 ```
 
 `core` is `arras._core` (1.16), `values` is `arras._values` (1.18), and
 `vendored` is the vendored PYPOWER `arras._pypower` (1.19). `powerflow`
-takes local time from `core`. The two module packages
-read and write property values with `values`, and `powerflow` solves
-networks with `vendored`.
-`climate` is in its own distribution,
-`arras-climate`: `generators` imports it
-only for models that have climate objects (1.17; dotted arrow).
+takes local time from `core`, reads and writes property values with
+`values`, and solves networks with `vendored`.
 
-`model` reaches `powerflow` and `generators` only through the `arras.modules` entry point
+`model` reaches `powerflow` only through the `arras.modules` entry point
 (6.15), so `arras` does not import the module packages. `find` is `arras._find` (1.15).
 Modules in their own distributions (`assert`, in `arras-assert`;
 `climate`, in `arras-climate`; `tape`, in `arras-tape`, which also
 imports `core`; `pypower`, in `arras-pypower`, which also imports
-`core`, `values`, and `vendored`; and `residential`, in
+`core`, `values`, and `vendored`; `residential`, in
 `arras-residential`, which also imports `core` and `values`, and
-`climate` as `generators` does; and `commercial`, in `arras-commercial`,
-which also imports `core` and `values`, `climate` as `generators` does,
-and `powerflow._common.isa()` for models with powerflow objects) depend on `arras` the same way and are
+`climate` only for models that have climate objects (1.17); `commercial`,
+in `arras-commercial`, which also imports `core` and `values`, `climate`
+as `residential` does, and `powerflow._common.isa()` for models with
+powerflow objects; and `generators`, in `arras-generators`, which also
+imports `values`, `climate` as `residential` does, and
+`powerflow._common.isa()` for models with powerflow objects) depend on `arras` the same way and are
 reached the same way, after `install_module()` installs them (6.17).
 
 ## Contracts
@@ -568,7 +558,7 @@ Each module is checked against these gridlabd files (`master` 076e78a):
 | `runner` | `source/exec.cpp`, `object.cpp`, `main.cpp`, `module.cpp`; `python/python.cpp` (`python_module_load()`, `python_event()`); `docs/GLM/Object/Events.md`, `docs/Module/Python.md` |
 | `pypower` | moved to `arras-pypower` with group 11 (#95) |
 | `powerflow` | `module/powerflow/` (`init.cpp`, `powerflow.h`, `powerflow_object.cpp`, `powerflow_object.h`, `powerflow_library.cpp`, `node.cpp`, `node.h`, `link.cpp`, `link.h`, `fuse.cpp`, `fuse.h`, `line.cpp`, `line.h`, `overhead_line.cpp`, `underground_line.cpp`, `triplex_line.cpp`, `transformer.cpp`, `regulator.cpp`, `switch_object.cpp`, `capacitor.cpp`, `load.cpp`, `meter.cpp`, `triplex_node.cpp`, `triplex_meter.cpp`, `triplex_load.cpp`, `zipload.cpp`, `triplex_zipload.cpp`, `pqload.cpp`, `substation.cpp`, `motor.cpp`, `vfd.cpp`, `series_reactor.cpp`, `volt_var_control.cpp`, `frequency_gen.cpp`, `emissions.cpp`, `voltdump.cpp`, `currdump.cpp`, `billdump.cpp`, `switch_coordinator.cpp`, `load_tracker.cpp`, `pole.cpp`, `pole_mount.cpp`, `recloser.cpp`, `sectionalizer.cpp`, `line_configuration.cpp`, `line_spacing.cpp`, `overhead_line_conductor.cpp`, `underground_line_conductor.cpp`, `triplex_line_configuration.cpp`, `triplex_line_conductor.cpp`, `transformer_configuration.cpp`, `regulator_configuration.cpp`, `restoration.cpp`, `power_metrics.cpp`, `pole_configuration.cpp`, `solver_nr.cpp`), `source/convert.cpp` (`convert_from_set()`); PYPOWER 5.1.16 (`newtonpf.py`, `fdpf.py`, `dcpf.py`, `makeB.py`); `docs/Module/Powerflow.md` |
-| `generators` | `module/generators/` (`init.cpp`, `generators.h`, `inverter.cpp`, `inverter.h`, `solar.cpp`, `solar.h`, `battery.cpp`, `battery.h`, `windturb_dg.cpp`, `windturb_dg.h`, `diesel_dg.cpp`, `diesel_dg.h`, `power_electronics.cpp`, `power_electronics.h`, and `autotest/`), `source/gridlabd.h` (`INIT_MMF()`, `INIT_CATCHALL()`, `SYNC_CATCHALL()`, `gld_object`), `complex.h` (comparison operators), `exec.cpp` and `object.cpp` (object clocks); `docs/Module/Generators.md` |
+| `generators` | moved to `arras-generators` with group 13 (#101) |
 | `commercial` | moved to `arras-commercial` with group 14 (#99) |
 | `residential` | moved to `arras-residential` with group 15 (#97) |
 | `_find` | `source/find.cpp` (`find_pgm_new()`, `expression()`) |
@@ -592,9 +582,10 @@ Each module is checked against these gridlabd files (`master` 076e78a):
 | third-party packages | numpy and scipy, for the vendored PYPOWER `arras._pypower` (1.19), which `powerflow` (12.3) and `pypower` (`arras-pypower`) use; the rest of `arras` uses the standard library only |
 | `gridlabd` install | not needed (since #45); only gridlabd-written JSON for module classes |
 | `arras-assert` | the `assert` module (group 8), [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert); installed on demand (6.17); a test dependency of the module packages, installed by CI with `--no-deps` |
-| `arras-climate` | the `climate` module (group 9), [arras-energy/arras-climate](https://github.com/arras-energy/arras-climate); installed on demand (6.17); imported by `generators` (and by `commercial` and `residential` in `arras-commercial` and `arras-residential`) only for models with climate objects (1.17); a test dependency of the module packages, installed by CI with `--no-deps` |
+| `arras-climate` | the `climate` module (group 9), [arras-energy/arras-climate](https://github.com/arras-energy/arras-climate); installed on demand (6.17); imported by `generators`, `commercial`, and `residential` (in `arras-generators`, `arras-commercial`, and `arras-residential`) only for models with climate objects (1.17); a test dependency of the module packages, installed by CI with `--no-deps` |
 | `arras-tape` | the `tape` module (group 10), [arras-energy/arras-tape](https://github.com/arras-energy/arras-tape); installed on demand (6.17); a test dependency of the module packages, installed by CI with `--no-deps`; imports `arras._core` (1.16) and `arras._find` (1.15) |
 | `arras-pypower` | the `pypower` module (group 11), [arras-energy/arras-pypower](https://github.com/arras-energy/arras-pypower); installed on demand (6.17); a test dependency of `powerflow` (the `substation` tests with a `pypower` `load` parent), installed by CI with `--no-deps`; imports `arras._core` (1.16), `arras._values` (1.18), and `arras._pypower` (1.19) |
+| `arras-generators` | the `generators` module (group 13), [arras-energy/arras-generators](https://github.com/arras-energy/arras-generators); installed on demand (6.17); no `arras` test loads it; imports `arras._values` (1.18) and `powerflow._common.isa()`, and posts to the accumulators of `powerflow` meters |
 | `arras-commercial` | the `commercial` module (group 14), [arras-energy/arras-commercial](https://github.com/arras-energy/arras-commercial); installed on demand (6.17); no `arras` test loads it; imports `arras._core` (1.16), `arras._values` (1.18), and `powerflow._common.isa()` |
 | `arras-residential` | the `residential` module (group 15), [arras-energy/arras-residential](https://github.com/arras-energy/arras-residential); installed on demand (6.17); no `arras` test loads it; imports `arras._core` (1.16) and `arras._values` (1.18) |
 | `git` and `pip` | needed only to install a module's distribution on demand (6.17) |
@@ -649,11 +640,13 @@ Each module is checked against these gridlabd files (`master` 076e78a):
 - `powerflow` meters measure the current through the links of their top
   node, so a meter that is a child of a node measures the node's whole
   load rather than its own (gridlabd measures the child's own current
-  injection); the ported four-quadrant generators autotests connect their
-  meter with a link (13.8). Filed as #65.
+  injection); the ported four-quadrant generators autotests (in
+  `arras-generators`) connect their meter with a link (13.8 there). Filed
+  as #65.
 - The feeder of the gridlabd autotest `test_fqm_constant_pq` (IEEE 13
   with a regulator) does not converge in `arras` NR, even with the
-  regulator replaced by a link, so that autotest is not ported (13.9, #72).
+  regulator replaced by a link, so that autotest is not ported (13.9 in
+  `arras-generators`, #72).
 
 - A swing `powerflow` meter measures 0 for its own and its children's
   loads (#74, same cause as #65); a `#set stoptime` value is read in UTC
@@ -719,10 +712,7 @@ Each module is checked against these gridlabd files (`master` 076e78a):
     `fault_check` are done): the `restoration` algorithm, and the
     reliability functions (reclosing and sectionalizing on faults) with
     the reliability module, with the autotests they make portable.
-13. In which order should the remaining generators classes be ported?
-    Proposed (`inverter`, `solar`, `battery`, `windturb_dg`, and
-    `diesel_dg` are done): `energy_storage`, `power_electronics`,
-    `dc_dc_converter`, `rectifier`, `microturbine`, `controller_dg`,
-    `central_dg_control`, then the inverter modes of 13.6 and deltamode.
+13. Moved to [arras-energy/arras-generators](https://github.com/arras-energy/arras-generators)
+    `DESIGN.md` with group 13 (2026-11-28, #101).
 14. Moved to [arras-energy/arras-commercial](https://github.com/arras-energy/arras-commercial)
     `DESIGN.md` with group 14 (2026-11-28, #99).
