@@ -3,10 +3,10 @@
 """Arras Energy `generators` module
 
 The `generators` package implements the gridlabd `generators` module in
-Python. This first step ports the classes that a photovoltaic system needs
-in event mode: `solar` arrays and the `inverter` objects that connect them
-(or a DC source set in the model) to a powerflow `meter` or
-`triplex_meter`.
+Python. It ports, in event mode, the classes that a photovoltaic system
+needs (`solar` arrays and the `inverter` objects that connect them, or a
+DC source set in the model, to a powerflow `meter` or `triplex_meter`),
+the `battery` class, and the `windturb_dg` and `diesel_dg` machines.
 
 Syntax
 ------
@@ -22,7 +22,10 @@ Classes
 
 | Class | Python class | Models |
 | ----- | ------------ | ------ |
+| `diesel_dg` | `generators.diesel_dg.DieselDg` | a diesel engine and synchronous generator: engine values and the `CONSTANTE` and `CONSTANTPQ` modes |
+| `windturb_dg` | `generators.windturb_dg.WindturbDg` | a wind turbine with an induction or synchronous generator, driven by a `climate` object or static weather |
 | `inverter` | `generators.inverter.Inverter` | a DC to AC inverter: legacy `CONSTANT_PF` types and four-quadrant `CONSTANT_PF` and `CONSTANT_PQ` modes |
+| `battery` | `generators.battery.Battery` | a battery: the internal model under an inverter and the legacy model on a meter |
 | `solar` | `generators.solar.Solar` | a photovoltaic array driven by a `climate` object or by player values |
 
 Globals
@@ -45,14 +48,15 @@ Users load the module from GLM (`module generators;`) or with
 when a model loads the module, `load()` is expected to:
 
 1. load the module in `arras.module.Module.registry`;
-2. register the classes `inverter` and `solar` for module `generators` in
+2. register the classes `diesel_dg`, `windturb_dg`, `inverter`,
+   `battery`, and `solar` for module `generators` in
    `arras.oclass.Class.registry` (unless they are registered already),
    with the properties, types, keywords, defaults (those of the C++
    `create()` functions), flags, descriptions, pass configuration, and
    technology readiness level that gridlabd publishes; and
 3. create the module globals in the model.
 
-Both classes have the event handlers `on_init "python:generators.init"`,
+The classes have the event handlers `on_init "python:generators.init"`,
 `on_presync "python:generators.presync"`, `on_sync
 "python:generators.sync"`, and `on_postsync "python:generators.postsync"`.
 They call the behavior that each class's module documents. A gridlabd
@@ -66,7 +70,9 @@ An inverter posts its output to the accumulators of its parent meter
 post-top-down pass. The `powerflow` module solves the network in its
 module `sync` solver, after the objects' bottom-up pass, so the solution
 of each pass includes the inverters' outputs, as gridlabd's NR solver
-does when the swing node synchronizes.
+does when the swing node synchronizes. Batteries and wind turbines post
+currents the same way; a `diesel_dg` assigns its currents to its parent's
+`current_X`, as gridlabd does.
 
 Examples
 --------
@@ -77,7 +83,7 @@ Examples
     >>> m = Model()
     >>> m.read_glm("module generators;\\n")
     >>> [oclass.name for oclass in generators.classes()]
-    ['inverter', 'solar']
+    ['diesel_dg', 'windturb_dg', 'inverter', 'battery', 'solar']
     >>> m.globals.get("generators::enable_subsecond_models")
     'FALSE'
     >>> Class.reset()
@@ -85,10 +91,11 @@ Examples
 Caveats
 -------
 
-- Not ported yet: the classes `diesel_dg`, `windturb_dg`,
-  `power_electronics`, `energy_storage`, `dc_dc_converter`, `rectifier`,
-  `microturbine`, `battery`, `central_dg_control`, and `controller_dg`;
-  deltamode; and the inverter modes listed in `generators.inverter`.
+- Not ported yet: the classes `power_electronics`, `energy_storage`,
+  `dc_dc_converter`, `rectifier`, `microturbine`, `central_dg_control`,
+  and `controller_dg`; deltamode (including `DYN_SYNCHRONOUS`
+  `diesel_dg` objects); and the inverter modes listed in
+  `generators.inverter`.
 - The objects get their behavior from class event handlers, so they work
   only in `arras.runner.Runner` simulations; calling the handlers outside
   a run raises `GeneratorsError`.
@@ -97,9 +104,8 @@ Caveats
 Differences from gridlabd (as of gridlabd master 076e78a, 2026-08-16)
 -----------------------------------------------------------------
 
-1. Only `inverter` and `solar` are registered, in that order; gridlabd
-   registers twelve classes, `diesel_dg` first and `solar` tenth. The
-   order will match gridlabd's once the other classes are ported.
+1. Five of gridlabd's twelve classes are registered, in gridlabd's
+   relative order.
 
 See each class's module for the differences that remain.
 
@@ -107,7 +113,8 @@ References
 ----------
 
 - `arras-energy/gridlabd`: `module/generators/` (`init.cpp`,
-  `generators.h`, `inverter.cpp`, `solar.cpp`, `power_electronics.cpp`,
+  `generators.h`, `inverter.cpp`, `solar.cpp`, `battery.cpp`,
+  `windturb_dg.cpp`, `diesel_dg.cpp`, `power_electronics.cpp`,
   and the autotests in `module/generators/autotest/`),
   `source/gridlabd.h` (`INIT_MMF()`, `INIT_CATCHALL()`,
   `SYNC_CATCHALL()`, `gld_object`)
@@ -121,10 +128,13 @@ from arras.oclass import Class
 
 from ._common import (GeneratorsError, MODULE, MESSAGE_FLAGS, TS_INVALID, BEHAVIORS, Throw,
     runner, catchall, object_state)
+from .diesel_dg import DieselDg
+from .windturb_dg import WindturbDg
 from .inverter import Inverter
+from .battery import Battery
 from .solar import Solar
 
-CLASSES = (Inverter, Solar)
+CLASSES = (DieselDg, WindturbDg, Inverter, Battery, Solar)
 """Behavior of each class of the module, in registration order"""
 
 for _cls in CLASSES:

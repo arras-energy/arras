@@ -313,6 +313,56 @@ def header_double(model:Any, name:str, prop_:str) -> float:
     except ValueError:
         return get_double(model, name, prop_)
 
+def clog(x:float) -> float:
+    """C `log()`: `-inf` at 0 and `nan` below"""
+    if math.isnan(x) or x < 0:
+        return math.nan
+    if x == 0:
+        return -math.inf
+    return math.log(x)
+
+def cpow(x:float, y:float) -> float:
+    """C `pow()` for the cases the classes use"""
+    try:
+        result = math.pow(x, y)
+    except (ValueError, OverflowError):
+        return math.nan if x < 0 else math.inf
+    return result
+
+def arg(z:complex) -> float:
+    """gridlabd `complex::Arg()`: `atan2(i, r)`"""
+    return math.atan2(z.imag, z.real)
+
+def polar(m:float, a:float) -> complex:
+    """gridlabd `complex::SetPolar(m, a)`"""
+    return complex(m*math.cos(a), m*math.sin(a))
+
+def alias_init(model:Any, name:str, groups:tuple[tuple[str,...],...]) -> None:
+    """gridlabd publishes some members under two names; `arras` keeps two
+    properties. At init each group takes the value of the last name in the
+    group that the model sets, and writes it to the other names"""
+    obj = model.objects[name]
+    for group in groups:
+        chosen = None
+        for prop_ in group:
+            if obj.get(prop_) not in (None, ""):
+                chosen = prop_
+        if chosen is not None:
+            text = model.get_property(name, chosen)
+            for prop_ in group:
+                if prop_ != chosen:
+                    model.set_property(name, prop_, text)
+
+def put(model:Any, name:str, prop_:str, value:Any, groups:tuple[tuple[str,...],...]=()) -> None:
+    """Write a `double` or `complex` value to a property and to the other
+    names gridlabd publishes for the same member"""
+    names = next((g for g in groups if prop_ in g), (prop_,))
+    for target in names:
+        if isinstance(value, complex):
+            set_complex(model, name, target, value)
+        else:
+            set_double(model, name, target, value)
+
 def post(model:Any, name:str, prop_:str, delta:complex) -> None:
     """`*pointer += delta` on a complex property of another object (the
     accumulators of the parent meter), keeping the value's notation"""

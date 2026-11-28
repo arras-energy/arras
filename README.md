@@ -205,7 +205,7 @@ The `powerflow` module solves the unbalanced three-phase power flow of a distrib
 
 Node loads (`power_X`, `current_X`, `shunt_X`, wye or delta, or the `constant_*` and ZIP loads of a `load`) are positive when they draw power. A link of the base class is a small resistance (`powerflow::default_resistance`) on each phase; a `line` takes its impedance from its configuration and length, and its shunt capacitance too when `powerflow::line_capacitance` is true. A `fuse` blows a phase whose current exceeds its `current_limit` and is replaced after its `mean_replacement_time`. See the [`powerflow` documentation](https://arras-energy.github.io/arras/powerflow.html) for the classes, the solver, and the differences from gridlabd.
 
-The `generators` module is being ported the same way, starting with `solar` arrays and the `inverter` objects that connect them to a powerflow `meter` or `triplex_meter`. An inverter posts its output to its parent meter in each pass, so the powerflow solution includes it:
+The `generators` module is being ported the same way, starting with `solar` arrays and the `inverter` objects that connect them to a powerflow `meter` or `triplex_meter`, then `battery`, `windturb_dg`, and `diesel_dg`. An inverter posts its output to its parent meter in each pass, so the powerflow solution includes it:
 
 ```python
 >>> from arras import Model, Runner
@@ -229,7 +229,7 @@ The `generators` module is being ported the same way, starting with `solar` arra
 14969
 ```
 
-The array gets its insolation from a `climate` object, or from the model in player mode as here; the inverter converts the DC power with its efficiency (0.9 for `PWM` by default). Legacy inverters in `CONSTANT_PF` mode and four-quadrant inverters in `CONSTANT_PF` and `CONSTANT_PQ` modes are ported; the other modes, the other generators classes, and deltamode are to follow. See the [`generators` documentation](https://arras-energy.github.io/arras/generators.html) for the classes and the differences from gridlabd.
+The array gets its insolation from a `climate` object, or from the model in player mode as here; the inverter converts the DC power with its efficiency (0.9 for `PWM` by default). Legacy inverters in `CONSTANT_PF` mode and four-quadrant inverters in `CONSTANT_PF` and `CONSTANT_PQ` modes are ported, as are batteries (the internal model under an inverter and the legacy model on a meter), wind turbines driven by a `climate` object, and diesel generators in their constant-voltage and constant-PQ modes; the other modes, the other generators classes, and deltamode are to follow. See the [`generators` documentation](https://arras-energy.github.io/arras/generators.html) for the classes and the differences from gridlabd.
 
 A distribution can provide other modules the same way, as an `arras.modules` entry point (see [`arras.model`](https://arras-energy.github.io/arras/arras/model.html)).
 

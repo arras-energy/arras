@@ -10,7 +10,7 @@ From the repository root:
 
 The package must be installed (editable or not), because `Model` finds the
 module through the `arras.modules` entry point in `pyproject.toml`. The
-tests use no network and no credentials, and finish in about 20 seconds
+tests use no network and no credentials, and finish in about 30 seconds
 (12 of them for the year-long `test_solar_climate_default_playerval.glm`).
 
 `conftest.py` runs each test in an empty temporary folder with empty
@@ -25,11 +25,12 @@ copied to the test's folder).
 test_generators_module.py
 -------------------------
 
-Registration: `module generators;` registers `inverter` and `solar` with
-the 163 and 40 properties gridlabd publishes, in its order, with the
+Registration: `module generators;` registers `diesel_dg`, `windturb_dg`,
+`inverter`, `battery`, and `solar`, in gridlabd's order, with the 282, 65,
+163, 50, and 40 properties gridlabd publishes, in its order, with the
 `create()` defaults, and the module globals; the handlers need a run; the
-docstring examples of `generators`, `generators.inverter`, and
-`generators.solar` give the output shown.
+docstring examples of the package and its class modules give the output
+shown.
 
 test_generators_solar.py
 ------------------------
@@ -61,6 +62,33 @@ ported yet; the multipoint efficiency model (missing parameters, the SMA
 preset against the CEC formula); and an array declared before its
 inverter.
 
+test_generators_battery.py
+--------------------------
+
+`battery` against the formulas of `battery.cpp`: the internal model under
+a `CONSTANT_PQ` inverter (battery load, rated power, the Li-ion state of
+charge after a 600 s step, written to the inverter), a full battery that
+the inverter does not charge, the default and preset sizes with
+gridlabd's warnings, and a parent that is not an inverter; the legacy
+model on a meter: `CONSTANT_PQ` output and energy, `POWER_DRIVEN`
+discharge above its set point, default sizes and a random initial
+energy, and the init errors.
+
+test_generators_windturb.py
+---------------------------
+
+`windturb_dg`: a preset with the static weather (air density, the GE Cp
+curve), a climate object and the power curve with the Yakima weather, an
+induction generator, `OFFLINE`, and the init errors.
+
+test_generators_diesel.py
+-------------------------
+
+`diesel_dg`: the engine values of the autotest's inputs against the
+formulas of `diesel_dg.cpp`, the `CONSTANTPQ` output and the parent's
+currents it replaces, `CVR_Kd2` set to 1, the mode and parent errors,
+and the default voltages without a parent.
+
 test_generators_autotest.py
 ---------------------------
 
@@ -70,7 +98,8 @@ ported classes and the Yakima weather file, ported to `data/` (see
 `test_solar_parent_err.glm`, which fails at init with gridlabd's message;
 and their asserts fail when an input of the model is changed (two changes
 for each of the multipoint, four-quadrant, and player tests, one for each
-`Vout` test; the player test's changes in its first week), so they test
+`Vout`, diesel, and windturbine test; the player test's changes in its
+first week), so they test
 the values.
 
 test_generators_reference.py
