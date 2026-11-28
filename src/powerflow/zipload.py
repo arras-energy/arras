@@ -292,7 +292,7 @@ class ZipModel:
     def zip_parts(cls, model:Any, name:str, t0:int) -> tuple[complex,complex,complex]:
         """`Z`, `I`, `P` at time `t0` (gridlabd `sync()`)"""
         # pylint: disable=too-many-locals
-        from tape._common import localtime # pylint: disable=import-outside-toplevel
+        from arras._core import localtime # pylint: disable=import-outside-toplevel
         inputs = [get_double(model, name, x) for x in INPUTS] + [1.0]
         outputs = []
         for _, _, prefix, _ in PARTS:

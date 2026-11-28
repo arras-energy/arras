@@ -26,10 +26,13 @@ network and no credentials, and finish in about a second. The repository's
 test, so loading a module that no installed package provides installs
 nothing (`test_module_install.py` tests the installer with stand-ins for
 `git` and `pip`). The tests of the module packages (`src/climate/_test`,
-...) need the `assert` module, from the `arras-assert` distribution:
+...) need the `assert` and `tape` modules, from the `arras-assert` and
+`arras-tape` distributions:
 
-	pip install --no-deps "arras-assert @ git+https://github.com/arras-energy/arras-assert"
- Tests that use
+	pip install --no-deps "arras-assert @ git+https://github.com/arras-energy/arras-assert" \
+	    "arras-tape @ git+https://github.com/arras-energy/arras-tape"
+
+Tests that use
 the user folder point `ARRAS_USERDIR` at a temporary folder, so nothing is
 written to `~/.arras`.
 
@@ -276,3 +279,20 @@ values, and the errors (`FindError`).
 Run it alone with:
 
 	pytest src/arras/_test/test_find.py
+
+test_core.py
+------------
+
+Fast, self-contained tests of `arras._core`, the gridlabd core behavior
+that the module packages share (decision 1.16): runner access and
+messages (with a stand-in for the running `Runner`), C `printf` formats
+including `%a`, `sscanf()`-style numbers, unit conversion, `to_double()`
+and `to_complex()`, `mktime()`, `to_timestamp()`, `localtime()`, the
+`dateformat` styles of `strtime()`, and `Prop` reading, formatting, and
+setting every property type, with the error line of a value that cannot
+be set. The `tape` module's tests (`arras-energy/arras-tape`) exercise the
+same code through its classes.
+
+Run it alone with:
+
+	pytest src/arras/_test/test_core.py

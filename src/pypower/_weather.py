@@ -49,7 +49,7 @@ def parse_time(model:Any, text:str) -> int|None:
             offset = (int(match.group(8))*60 + int(match.group(9)))*60
             sign = 1 if match.group(7) == "+" else -1
             return midnight + hour*3600 + minute*60 + second - sign*offset
-    from tape._common import to_timestamp # pylint: disable=import-outside-toplevel
+    from arras._core import to_timestamp # pylint: disable=import-outside-toplevel
     try:
         return to_timestamp(model, text)
     except (ArrasException, ValueError, OverflowError):
