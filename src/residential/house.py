@@ -595,7 +595,7 @@ class House(ResidentialEnduse): # pylint: disable=too-many-public-methods
     # Panel
     #
     @classmethod
-    def attach(cls, model:Any, name:str, owner:str|None, load:Any, breaker_amps:float, is220:bool) -> Circuit: # pylint: disable=too-many-arguments,too-many-positional-arguments
+    def attach_enduse(cls, model:Any, name:str, owner:str|None, load:Any, breaker_amps:float, is220:bool) -> Circuit: # pylint: disable=too-many-arguments,too-many-positional-arguments
         """`attach_enduse_house_e()` and `house_e::attach()`: a new circuit
         of the panel for an enduse (`load`: an `Enduse`, or the view of an
         enduse object's members); 240 V loads take two circuit numbers
@@ -624,7 +624,7 @@ class House(ResidentialEnduse): # pylint: disable=too-many-public-methods
         return circuit
 
     @classmethod
-    def circuit_voltage(cls, model:Any, m:HouseMembers, circuit:Circuit) -> complex:
+    def panel_voltage(cls, model:Any, m:HouseMembers, circuit:Circuit) -> complex:
         """Voltage of a circuit (`*c->pV`): the parent meter's voltage of
         the circuit type, or the static voltage"""
         if m.voltage_source is None:
@@ -1016,7 +1016,7 @@ class House(ResidentialEnduse): # pylint: disable=too-many-public-methods
         else:
             m.load.breaker_amps = m.hvac_breaker_rating
         m.load.config = EUC_IS220
-        cls.attach(model, name, None, m.load, m.hvac_breaker_rating, True)
+        cls.attach_enduse(model, name, None, m.load, m.hvac_breaker_rating, True)
         m.fan_heatgain_fraction = 1 if m.include_fan_heatgain else 0
         if g(model, "all_house_delta") and g(model, "enable_subsecond_models"):
             pass # deltamode is not modeled
@@ -1394,7 +1394,7 @@ class House(ResidentialEnduse): # pylint: disable=too-many-public-methods
             if circuit.type < 0 or circuit.type > 2:
                 from ._common import ResidentialError # pylint: disable=import-outside-toplevel
                 raise ResidentialError(f"house:{model.objects[name].id} circuit {circuit.id} has an invalid circuit type ({circuit.type})")
-            v = abs(cls.circuit_voltage(model, m, circuit))
+            v = abs(cls.panel_voltage(model, m, circuit))
             load = circuit.load
             load.voltage_factor = v / (240 if load.config & EUC_IS220 else 120) * circuit.smartfuse["vFactor"]
             if (load.voltage_factor > 1.06 or load.voltage_factor < 0.88) and ansi:
@@ -1726,7 +1726,7 @@ class House(ResidentialEnduse): # pylint: disable=too-many-public-methods
                 c.reclose = TS_NEVER
                 t2 = t1
             elif c.status == BRK_CLOSED:
-                v = cls.circuit_voltage(model, m, c)
+                v = cls.panel_voltage(model, m, c)
                 if abs(v) == 0 or status == 0:
                     if status == 0 and ((t0 >= m.simulation_beginning_time and t1 > t0) or not m.heat_start):
                         total.heatgain += load.heatgain

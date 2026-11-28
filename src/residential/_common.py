@@ -38,6 +38,12 @@ TS_ZERO = 0
 TRL_PROVEN = 9
 """Technology readiness level `TRL_PROVEN`"""
 
+TRL_QUALIFIED = 8
+"""Technology readiness level `TRL_QUALIFIED`"""
+
+TRL_DEMONSTRATED = 6
+"""Technology readiness level `TRL_DEMONSTRATED`"""
+
 TRL_UNKNOWN = 0
 """Technology readiness level `TRL_UNKNOWN` (classes that do not set one)"""
 
@@ -55,6 +61,9 @@ BTUPHPKW = 1e3*3.4120
 
 KWPBTUPH = 1e-3/BTUPHPW
 """kW per Btu/h"""
+
+ROUNDOFF = 1e-6
+"""gridlabd's `ROUNDOFF`"""
 
 BRK_OPEN, BRK_CLOSED, BRK_FAULT = 0, 1, -1
 """Breaker states"""
@@ -149,7 +158,7 @@ def object_flags(model:Any, name:str) -> int:
 
 class Messages:
     """`gld_object` messages of one object: `error()`, `warning()`,
-    `verbose()` write `NAME: message` as gridlabd does, following the
+    `verbose()`, `debug()` write `NAME: message` as gridlabd does, following the
     object's flags"""
 
     def __init__(self, model:Any, name:str):
@@ -171,6 +180,12 @@ class Messages:
         """`gld_object::verbose()`: only for `VERBOSE` objects"""
         if object_flags(self.model, self.name) & OF_VERBOSE:
             gl_verbose(f"{self.name}: {message}")
+
+    def debug(self, message:str) -> None:
+        """`gld_object::debug()`: only for `DEBUG` objects"""
+        if object_flags(self.model, self.name) & OF_DEBUG:
+            from pypower._common import gl_debug # pylint: disable=import-outside-toplevel
+            gl_debug(f"{self.name}: {message}")
 
 def msg(model:Any, name:str) -> Messages:
     """Messages of an object"""
@@ -205,6 +220,12 @@ class ModuleState: # pylint: disable=too-few-public-methods
         """Whether the several-climates warning was written (gridlabd keeps
         the climate list in a static variable, so the first house writes
         it)"""
+        self.ev_demand_profiles: dict[str,Any] = {}
+        """`evcharger` demand profiles keyed on file name (gridlabd's
+        `first_demand_profile` list)"""
+        self.rbsa_repository: dict[str,Any] = {}
+        """`rbsa` data files keyed on file name (gridlabd's static
+        `rbsa::repository`)"""
 
 _STATE: "weakref.WeakKeyDictionary[Any,ModuleState]" = weakref.WeakKeyDictionary()
 
@@ -301,6 +322,12 @@ def label(model:Any, name:str) -> str:
     `None` objects (unnamed) print `(null)`"""
     obj = model.objects[name]
     return "(null)" if name == f"{obj.oclass.name}:{obj.id}" else name
+
+def localtime(model:Any, t:int) -> Any:
+    """Local date and time (`datetime`) of a timestamp in the model's time
+    zone"""
+    import datetime # pylint: disable=import-outside-toplevel
+    return datetime.datetime.fromtimestamp(t, model.globals.timezone())
 
 def strtime(model:Any, t:int) -> str:
     """`gl_strftime()` of a timestamp"""
@@ -491,6 +518,69 @@ class Enduse: # pylint: disable=too-few-public-methods,too-many-instance-attribu
         self.name = name
         self.t_last = TS_ZERO
 
+MT_UNKNOWN, MT_ANALOG = 0, 1
+"""Loadshape machine types (`source/loadshape.h`); `arras` models no
+loadshapes, so every shape is `MT_UNKNOWN`"""
+
+class Shape: # pylint: disable=too-few-public-methods
+    """The core's `loadshape` structure as the residential classes use it:
+    `load` (the shape's output, published by some classes as `demand`),
+    `type`, and the analog parameters `power` and `energy`; with no
+    schedule, `type` stays `MT_UNKNOWN`"""
+
+    def __init__(self) -> None:
+        self.load = 0.0
+        self.type = MT_UNKNOWN
+        self.analog_power = 0.0
+        self.analog_energy = 0.0
+        self.schedule = None
+        self.t2 = 0
+
+def enduse_sync_bottomup(e:Enduse, shape:Shape|None, t1:int) -> int:
+    """`gl_enduse_sync()`: the core's `enduse_sync(PC_BOTTOMUP)`; returns
+    the next shape time (`TS_NEVER` without a loadshape)"""
+    if shape is not None and shape.type != MT_UNKNOWN:
+        if e.config & EUC_HEATLOAD:
+            e.heatgain = shape.load
+        else:
+            p = shape.load * (e.power_fraction + e.current_fraction + e.impedance_fraction) if e.voltage_factor > 0 else 0.0
+            q = (-1 if e.power_factor < 0 else 1)*p*sqrt(1/(e.power_factor*e.power_factor) - 1) if abs(e.power_factor) < 1 else 0.0
+            e.total = complex(p, q)
+            e.power = complex(p*e.power_fraction, q*e.power_fraction)
+            e.current = complex(p*e.current_fraction, q*e.current_fraction)
+            e.admittance = complex(p*e.impedance_fraction, q*e.impedance_fraction)
+    elif e.voltage_factor > 0 and not e.config & EUC_HEATLOAD:
+        e.total = e.power + e.current + e.admittance
+    if e.config & EUC_HEATLOAD:
+        e.heatgain *= e.heatgain_fraction
+    else:
+        if e.total.real > e.demand.real:
+            e.demand = e.total
+        if e.heatgain_fraction > 0.0:
+            e.heatgain = e.total.real * e.heatgain_fraction * 3412.1416
+    e.t_last = t1
+    return shape.t2 if shape is not None and shape.type != MT_UNKNOWN else TS_NEVER
+
+def parse_array(text:Any, kind:type=float) -> list[list[Any]]:
+    """Rows of a gridlabd `double_array` or `complex_array` value: rows
+    separated by `;`, columns by spaces or commas"""
+    if text in (None, ""):
+        return []
+    rows = []
+    for row in str(text).strip().strip('"').split(";"):
+        items = [x for x in row.replace(",", " ").split() if x]
+        if kind is complex:
+            rows.append([text_to_complex(x) for x in items])
+        else:
+            rows.append([float(x) for x in items])
+    return [row for row in rows if row]
+
+def format_array(rows:list[list[Any]]) -> str:
+    """Text of a gridlabd array value"""
+    def item(x:Any) -> str:
+        return fmt_complex(x, "j") if isinstance(x, complex) else fmt(x)
+    return ";".join(" ".join(item(x) for x in row) for row in rows)
+
 ENDUSE_MEMBERS = (
     ("energy", "energy", "c"),
     ("total", "power", "c"),
@@ -541,10 +631,35 @@ def fdiv(a:float, b:float) -> float:
             return math.nan
         return math.copysign(math.inf, a) * math.copysign(1.0, b)
 
-def cdiv(a:complex, b:complex) -> complex:
-    """Complex division with gridlabd's result for a zero divisor (the
-    components divided by zero)"""
-    try:
-        return a / b
-    except ZeroDivisionError:
-        return complex(fdiv(a.real, 0.0), fdiv(a.imag, 0.0))
+
+def set_power_factor(mag:float, pf:float) -> complex:
+    """gridlabd's `complex::SetPowerFactor()`: polar `mag/pf` at `acos(pf)`"""
+    if pf == 0:
+        return complex(math.nan, math.nan)
+    angle = math.acos(max(-1.0, min(1.0, pf))) if -1 <= pf <= 1 else math.nan
+    return complex(mag/pf*math.cos(angle), mag/pf*math.sin(angle))
+
+def cint(x:float) -> int:
+    """C conversion of a double to an integer (truncation toward zero)"""
+    if not math.isfinite(x):
+        return 0
+    return int(x)
+
+def rng_of(model:Any, name:str) -> random.Random:
+    """The object's random generator, kept in its state"""
+    st = object_state(model, name)
+    if "rng" not in st:
+        st["rng"] = object_rng(model, name)
+    return st["rng"]
+
+def uniform(model:Any, name:str, a:float, b:float) -> float:
+    """`gl_random_uniform()` with the object's generator"""
+    return a + (b - a)*rng_of(model, name).random()
+
+def cdiv(x:complex, y:complex) -> complex:
+    """gridlabd's complex division (`complex::operator/=`), which divides
+    by `|y|^2`: `NaN` parts when `y` is zero, where Python raises
+    `ZeroDivisionError`"""
+    x, y = complex(x), complex(y)
+    a = y.real*y.real + y.imag*y.imag
+    return complex(fdiv(x.real*y.real + x.imag*y.imag, a), fdiv(x.imag*y.real - x.real*y.imag, a))

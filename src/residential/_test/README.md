@@ -56,6 +56,22 @@ actual power, power factor sign, and heat gain; duty cycle; heat gain
 only; no house parent; a parent that is not a house; demand response;
 initialization errors.
 
+test_residential_enduses.py
+---------------------------
+
+gridlabd's `test_evcharger_det_m1`, `test_evcharger_det_m1_default`, and
+`test_evcharger_det_m1_minTS` (the state of charge asserted hourly
+against gridlabd's players within 0.01%) and `test_rbsa` (the meter's
+power on each phase each hour of the first week, against gridlabd's
+output within 1e-5); and the behavior of each enduse class: the
+appliance's states, lights (power factor, heat gain), plug loads,
+occupant heat gain, a heating water heater, thermal storage, the
+refrigerator's cycles, the freezer's "dt = 0" failure, the microwave's
+cycle and checks, a clothes washer's phases and energy, the dishwasher
+attached twice, the dryer's defaults, the range's oven and cooktop, the
+EV charger's charging and demand profile (with gridlabd's block and day
+type quirks), the default `evcharger_det` schedule, and `rbsa` errors.
+
 data/
 -----
 
@@ -73,6 +89,13 @@ gridlabd autotests from `module/residential/autotest/` (gridlabd master
 - in `test_zipload_pow_en_hg.glm`, an hourly recorder (arras makes no
   event at the in-service time of the asserts) and meter energy
   tolerances of 0.01 (the feeder line changes the meter voltage).
+
+- in the `test_evcharger_det_*` files, the time zone `America/Los_Angeles`
+  for `PST+8PDT` and the players and NHTS file of this folder (the NHTS
+  file is copied to the working folder, from which `evcharger_det` reads
+  it);
+- `test_rbsa.csv` is gridlabd's RBSA data file, and `test_rbsa_meter.csv`
+  the first week of gridlabd's meter output (the test builds the model).
 
 The asserts of the HVAC files are in service from 19 to 47 s before their
 stop times, at which `arras` has no event, so the tests check the

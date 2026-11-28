@@ -90,8 +90,8 @@ import math
 from typing import Any
 
 from ._base import prop
-from ._common import (TS_NEVER, EUC_IS220, EUC_HEATLOAD, BRK_CLOSED, OV_NORMAL, OV_OFF, BTUPHPKW,
-    msg, object_state, sqrt, exp, fdiv)
+from ._common import (TS_NEVER, EUC_IS220, EUC_HEATLOAD, OV_NORMAL, OV_OFF, BTUPHPKW,
+    msg, sqrt, exp, fdiv)
 from .residential_enduse import ResidentialEnduse, EnduseMembers
 
 class ZipMembers(EnduseMembers): # pylint: disable=too-many-instance-attributes
@@ -261,14 +261,11 @@ class ZIPload(ResidentialEnduse):
             cls.demand_response(m, t1)
         if m.duty_cycle != -1:
             cls.duty_cycle_mode(m, t1)
-        circuit = cls.circuit(model, name)
-        if circuit is not None:
-            from .house import House # pylint: disable=import-outside-toplevel
-            house = House.members(model, circuit_house(model, name))
-            v = abs(House.circuit_voltage(model, house, circuit))
+        v = cls.circuit_voltage(model, name)
+        if v is not None:
             m.load.voltage_factor = v / 240 if m.is_240 else v / 120
         t2 = super().sync_object(model, name, m, t0, t1)
-        if circuit is None or circuit.status == BRK_CLOSED:
+        if cls.breaker_closed(model, name):
             demand_power = m.multiplier * m.base_power
             if m.demand_response_mode:
                 demand_power = m.nominal_power
@@ -387,9 +384,5 @@ class ZIPload(ResidentialEnduse):
                     if m.phase >= 1:
                         m.phase -= 1
                     m.last_duty_cycle = 0
-
-def circuit_house(model:Any, name:str) -> str:
-    """Name of the house whose panel an enduse is attached to"""
-    return object_state(model, name)["house"]
 
 __all__ = ["ZIPload"]

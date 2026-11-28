@@ -75,7 +75,7 @@ from typing import Any
 
 from ._base import ResidentialClass, prop, keywords, enduse_properties
 from ._common import (TS_NEVER, INIT_DEFER, EUC_IS220, OV_NORMAL, OV_ON, OV_OFF, PS_OFF, PS_ON, PS_UNKNOWN,
-    Members, Enduse, enduse_map, msg, isa, parent_of, module_state, object_state, init_failed, sync_failed)
+    Members, Enduse, Shape, enduse_map, msg, isa, parent_of, module_state, object_state, init_failed, sync_failed)
 
 class EnduseMembers(Members):
     """The published members of a residential enduse"""
@@ -90,8 +90,12 @@ class EnduseMembers(Members):
         super().__init__(model, name)
         self.load = Enduse()
         self.load.curtailment_fraction = 0.0 # object memory is zeroed; enduse_create() does not set it
+        self.shape = Shape()
         self.re_override = OV_NORMAL
         self.power_state = PS_UNKNOWN
+        for member, _, kind in self.MAP:
+            if "." not in member and not hasattr(self, member):
+                setattr(self, member, {"d": 0.0, "c": 0j, "i": 0, "t": 0, "s": ""}[kind])
 
 class EnduseView(Members):
     """The enduse members of an object, as a house panel reads and writes
@@ -191,7 +195,7 @@ class ResidentialEnduse(ResidentialClass):
         for member, value in cls.CREATE.items():
             props = [p for mem, p, _ in m.MAP if mem == member]
             if not any(obj.get(p) not in (None, "") for p in props):
-                m._set(member, value) # pylint: disable=protected-access
+                m._set(member, value(model, name) if callable(value) else value) # pylint: disable=protected-access
 
     @classmethod
     def init_object(cls, model:Any, name:str, m:Any) -> bool|int:
@@ -199,15 +203,11 @@ class ResidentialEnduse(ResidentialClass):
         panel"""
         parent = parent_of(model, name)
         if parent is not None:
-            from .house import House # pylint: disable=import-outside-toplevel
             if isa(model, parent, "house"):
                 if parent not in module_state(model).initialized:
                     msg(model, name).verbose(f"{cls.NAME}::init(): deferring initialization on {parent}")
                     return INIT_DEFER
-                v = view(model, name)
-                v.load = m.load
-                object_state(model, name)["house"] = parent
-                object_state(model, name)["circuit"] = House.attach(model, parent, name, v, m.load.breaker_amps, (m.load.config & EUC_IS220) != 0)
+                cls.attach(model, name, m, m.load.breaker_amps, (m.load.config & EUC_IS220) != 0)
             else:
                 obj, pobj = model.objects[name], model.objects[parent]
                 msg(model, name).warning(f"{name} ({obj.oclass.name}:{obj.id}) parent {parent} ({pobj.oclass.name}:{pobj.id}) does not export attach_enduse function so voltage response cannot be modeled")
@@ -243,5 +243,37 @@ class ResidentialEnduse(ResidentialClass):
         """The circuit of the house panel the load is attached to, or
         `None`"""
         return object_state(model, name).get("circuit")
+
+    @classmethod
+    def attach(cls, model:Any, name:str, m:Any, breaker_amps:float, is220:bool) -> Any:
+        """Attach the object's enduse to its parent house's panel (the
+        parent's `attach_enduse`)"""
+        from .house import House # pylint: disable=import-outside-toplevel
+        parent = parent_of(model, name)
+        v = view(model, name)
+        v.load = m.load
+        object_state(model, name)["house"] = parent
+        circuit = House.attach_enduse(model, parent, name, v, breaker_amps, is220)
+        object_state(model, name)["circuit"] = circuit
+        return circuit
+
+    @classmethod
+    def circuit_voltage(cls, model:Any, name:str) -> float|None:
+        """Magnitude of the voltage of the object's circuit (`pCircuit->pV->Mag()`),
+        or `None` when it is not attached"""
+        circuit = cls.circuit(model, name)
+        if circuit is None:
+            return None
+        from .house import House # pylint: disable=import-outside-toplevel
+        house = House.members(model, object_state(model, name)["house"])
+        return abs(House.panel_voltage(model, house, circuit))
+
+    @classmethod
+    def breaker_closed(cls, model:Any, name:str) -> bool:
+        """Whether the object's circuit breaker is closed (`pCircuit->status==BRK_CLOSED`);
+        `True` when it is not attached (gridlabd dereferences the missing
+        circuit)"""
+        circuit = cls.circuit(model, name)
+        return circuit is None or circuit.status == 1
 
 __all__ = ["ResidentialEnduse"]

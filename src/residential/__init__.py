@@ -12,11 +12,11 @@ it, and takes its circuit voltages from the meter. During an
 `arras.runner.Runner` simulation, users run the houses with the weather
 of a `climate` object.
 
-This first version implements `residential_enduse` (the base of the
-enduse loads), `house`, and `ZIPload`. The other enduse classes
-(`waterheater`, `lights`, `plugload`, ...) and the implicit enduses are to
-be added as behavior classes that derive from
-`residential.residential_enduse.ResidentialEnduse`.
+The package implements every class of gridlabd's module: the house, the
+explicit enduse loads attached to its panel (each a behavior class that
+derives from `residential.residential_enduse.ResidentialEnduse`), and the
+`rbsa` building load, which loads a meter directly. Loadshapes, and so the
+implicit enduses, are not modeled.
 
 Syntax
 ------
@@ -37,8 +37,24 @@ Classes
 | Class | Python class | Does |
 | ----- | ------------ | ---- |
 | `residential_enduse` | `residential.residential_enduse.ResidentialEnduse` | base of the enduse loads: the enduse load attached to a house panel circuit |
+| `appliance` | `residential.appliance.Appliance` | appliance stepping through states of given powers, impedances, currents, and durations |
 | `house` | `residential.house.House` | home with ETP thermal model, HVAC system, thermostat, and panel |
+| `waterheater` | `residential.waterheater.Waterheater` | electric or gas water heater with one-node and two-node tank models |
+| `lights` | `residential.lights.Lights` | lighting of a type and placement at a demand |
+| `refrigerator` | `residential.refrigerator.Refrigerator` | refrigerator with compressor, defrost, door, and ice maker cycles (experimental) |
+| `clotheswasher` | `residential.clotheswasher.Clotheswasher` | clothes washer running wash and spin phases from a laundry queue (experimental) |
+| `dishwasher` | `residential.dishwasher.Dishwasher` | dishwasher running control, motor, and coil phases from a queue (experimental) |
+| `occupantload` | `residential.occupantload.Occupantload` | heat gain of the occupants of a house |
+| `plugload` | `residential.plugload.Plugload` | plug loads at a demand |
+| `microwave` | `residential.microwave.Microwave` | microwave oven with random uses or a cycle (experimental) |
+| `range` | `residential.range.Range` | oven and cooktop (experimental) |
+| `freezer` | `residential.freezer.Freezer` | freezer with a thermostat (experimental; fails its first update, as in gridlabd) |
+| `dryer` | `residential.dryer.Dryer` | clothes dryer running control, motor, and coil phases from a queue (experimental) |
+| `evcharger` | `residential.evcharger.Evcharger` | electric vehicle charger with random trips to work |
 | `ZIPload` | `residential.zipload.ZIPload` | enduse with constant power, current, and impedance parts, duty cycle and demand response modes |
+| `thermal_storage` | `residential.thermal_storage.ThermalStorage` | ice storage that takes over a house's cooling |
+| `evcharger_det` | `residential.evcharger_det.EvchargerDet` | electric vehicle charger with a daily schedule (NHTS data) |
+| `rbsa` | `residential.rbsa.Rbsa` | building load on a meter from RBSA enduse load shapes |
 
 Globals
 -------
@@ -112,8 +128,10 @@ HVAC system:
     ...     };
     ... }
     ... ''')
-    >>> [oclass.name for oclass in residential.classes()]
-    ['residential_enduse', 'house', 'ZIPload']
+    >>> [oclass.name for oclass in residential.classes()][:4]
+    ['residential_enduse', 'appliance', 'house', 'waterheater']
+    >>> len(residential.classes())
+    19
     >>> Runner(model=m).returncode
     0
     >>> m.get_property("h1", "system_mode") in ("OFF", "COOL")
@@ -129,37 +147,36 @@ Caveats
   module's internal item, so they work only in `arras.runner.Runner`
   simulations; calling the handlers outside a run raises
   `ResidentialError`.
-- Only `residential_enduse`, `house`, and `ZIPload` are implemented. The
-  other classes of gridlabd's module (`appliance`, `waterheater`,
-  `lights`, `refrigerator`, `clotheswasher`, `dishwasher`,
-  `occupantload`, `plugload`, `microwave`, `range`, `freezer`, `dryer`,
-  `evcharger`, `thermal_storage`, `evcharger_det`, `rbsa`), implicit
-  enduses, loadshapes, the panel dump, the smart breaker method, and
-  deltamode are not implemented.
+- Implicit enduses, loadshapes (the classes run as unshaped loads), the
+  panel dump, the smart breaker method, and deltamode are not
+  implemented.
+- The classes gridlabd marks as experimental keep its defects, which each
+  class's module lists (for instance a `freezer` fails its first update
+  and a `range` forces short time steps).
 
 Differences from gridlabd (as of gridlabd master 076e78a, 2026-08-16)
 -----------------------------------------------------------------
 
-1. Only the implemented classes are registered, so `house` and `ZIPload`
-   come second and third (gridlabd registers `appliance` second, `house`
-   third, and `ZIPload` sixteenth).
-2. `residential::default_line_voltage` and `default_line_current` are
+1. `residential::default_line_voltage` and `default_line_current` are
    `char256` globals holding the first element of gridlabd's three
    `complex` values as text, and `default_solar` is a `double` holding the
    first of gridlabd's nine values (the horizontal surface), because
    `arras.globals` has no array or `complex` globals.
-3. `residential::thermostat_control_warning` and `paneldump_resolution`
+2. `residential::thermostat_control_warning` and `paneldump_resolution`
    are published by gridlabd as `double` at the addresses of a `bool` and
    an `int64` (`warn_control`, `paneldump_interval`); `arras` publishes
    them as their own `double` values (1 and 0). Neither is used.
+3. `residential::default_nominal_voltage_A` to `_C` (created with
+   `rbsa`) are `char256` globals holding gridlabd's `complex` values as
+   text.
 4. See each class's module for the differences that remain.
 
 References
 ----------
 
 - `arras-energy/gridlabd`: `module/residential/` (`init.cpp`,
-  `residential.h`, `residential_enduse.cpp`, `house_e.cpp`,
-  `zipload.cpp`), `source/enduse.cpp`
+  `residential.h`, `residential_enduse.cpp`, and each class's source),
+  `source/enduse.cpp`
 - [Residential module](https://docs.gridlabd.us/index.html?owner=arras-energy&project=gridlabd&doc=/Module/Residential.md)
   (`docs/Module/Residential.md`)
 """
@@ -172,10 +189,27 @@ from arras.oclass import Class
 from ._common import (MODULE, MESSAGE_FLAGS, BEHAVIORS, TS_NEVER, ResidentialError, runner, behavior, isa,
     get_complex, get_double, get_int)
 from .residential_enduse import ResidentialEnduse
+from .appliance import Appliance
 from .house import House
+from .lights import Lights
+from .occupantload import Occupantload
+from .plugload import Plugload
+from .thermal_storage import ThermalStorage
+from .waterheater import Waterheater
 from .zipload import ZIPload
+from .refrigerator import Refrigerator
+from .clotheswasher import Clotheswasher
+from .dishwasher import Dishwasher
+from .microwave import Microwave
+from .range import Range
+from .freezer import Freezer
+from .dryer import Dryer
+from .evcharger import Evcharger
+from .evcharger_det import EvchargerDet
+from .rbsa import Rbsa, GLOBALS as RBSA_GLOBALS
 
-CLASSES = (ResidentialEnduse, House, ZIPload)
+CLASSES = (ResidentialEnduse, Appliance, House, Waterheater, Lights, Refrigerator, Clotheswasher, Dishwasher, Occupantload, Plugload,
+    Microwave, Range, Freezer, Dryer, Evcharger, ZIPload, ThermalStorage, EvchargerDet, Rbsa)
 """Behavior of each class of the module, in gridlabd's registration order"""
 
 for _cls in CLASSES:
@@ -215,13 +249,16 @@ GLOBALS: tuple[tuple[str,Any,str,dict[str,Any]],...] = (
     ("sump_snowmelt_factor", 0.1, "double", {"unit": "pu/in/day", "description": "the rate at which the sump level rises as a function of snowmelt"}),
     ("curtailment_enduses", "DISHWASHER|MICROWAVE|RANGE|EVCHARGER|CLOTHESWASHER|DRYER", "char1024", {"description": "list of implicit enduses that are active in houses"}),
     ("curtailment_active", False, "bool", {"description": "flag to indicate that enduse curtailment is active"}),
+    *RBSA_GLOBALS,
 )
 """Module globals `residential::NAME` in gridlabd's creation order (module
 `init()`, then the class constructors): name, default, type, and
 `Globals.create()` options"""
 
-__all__ = ["ResidentialError", "ResidentialEnduse", "House", "ZIPload", "load", "classes",
-    "init", "presync", "sync", "postsync", "enduse_syncall", "get_complex", "get_double", "get_int",
+__all__ = ["ResidentialError", "ResidentialEnduse", "House", "ZIPload", "Appliance", "Waterheater", "Lights", "Refrigerator",
+    "Clotheswasher", "Dishwasher", "Occupantload", "Plugload", "Microwave", "Range", "Freezer", "Dryer", "Evcharger",
+    "ThermalStorage", "EvchargerDet", "Rbsa", "load", "classes",
+    "init", "precommit", "presync", "sync", "postsync", "commit", "enduse_syncall", "get_complex", "get_double", "get_int",
     "residential_enduse", "house", "zipload"]
 
 def load(model:Any) -> None:
@@ -295,6 +332,14 @@ def init(name:str, t:int) -> bool|int:
       residential object
     """
     return _call("init", name, t)
+
+def precommit(name:str, t:int) -> int:
+    """`on_precommit` event handler"""
+    return _call("precommit", name, t)
+
+def commit(name:str, t:int) -> int:
+    """`on_commit` event handler"""
+    return _call("commit", name, t)
 
 def presync(name:str, t:int) -> int:
     """`on_presync` event handler (`house`)"""

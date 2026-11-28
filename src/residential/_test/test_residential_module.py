@@ -13,7 +13,10 @@ from arras.oclass import Class
 from arras.module import Module
 from arras.model import Model
 
-MODULES = ["residential", "residential.residential_enduse", "residential.house", "residential.zipload"]
+MODULES = ["residential", "residential.residential_enduse", "residential.house", "residential.zipload", "residential.appliance",
+    "residential.waterheater", "residential.lights", "residential.refrigerator", "residential.clotheswasher", "residential.dishwasher",
+    "residential.occupantload", "residential.plugload", "residential.microwave", "residential.range", "residential.freezer",
+    "residential.dryer", "residential.evcharger", "residential.thermal_storage", "residential.evcharger_det", "residential.rbsa"]
 
 @pytest.mark.parametrize("name", MODULES)
 def test_doctests(name):
@@ -27,7 +30,16 @@ def test_load():
     item once, and the globals"""
     m = Model()
     m.read_glm("module residential;\nmodule residential;\n")
-    assert [x.name for x in residential.classes()] == ["residential_enduse", "house", "ZIPload"]
+    assert [x.name for x in residential.classes()] == ["residential_enduse", "appliance", "house", "waterheater", "lights",
+        "refrigerator", "clotheswasher", "dishwasher", "occupantload", "plugload", "microwave", "range", "freezer", "dryer",
+        "evcharger", "ZIPload", "thermal_storage", "evcharger_det", "rbsa"]
+    for name in ("appliance", "waterheater", "lights", "refrigerator", "clotheswasher", "dishwasher", "occupantload",
+            "plugload", "microwave", "range", "freezer", "dryer", "evcharger", "thermal_storage", "evcharger_det"):
+        assert Class.find(name, module="residential").parent.name == "residential_enduse", name
+    assert Class.find("rbsa", module="residential").parent is None
+    trl = {x.name: x.trl for x in residential.classes()}
+    assert trl == {**{x: 0 for x in trl}, "house": 9, "lights": 8, "plugload": 8, "occupantload": 8, "microwave": 6,
+        "freezer": 6, "evcharger": 6, "rbsa": 9}
     house = Class.find("house", module="residential")
     zipload = Class.find("ZIPload", module="residential")
     assert house.parent.name == zipload.parent.name == "residential_enduse"
