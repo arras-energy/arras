@@ -25,15 +25,12 @@ network and no credentials, and finish in about a second. The repository's
 `conftest.py` sets `arras.model.Model.module_installer` to `None` in every
 test, so loading a module that no installed package provides installs
 nothing (`test_module_install.py` tests the installer with stand-ins for
-`git` and `pip`). The `powerflow` tests (`src/powerflow/_test`)
-need the `climate`, `pypower`, and `tape` modules, from the
-`arras-climate`, `arras-pypower`, and `arras-tape` distributions:
-
-	pip install --no-deps "arras-climate @ git+https://github.com/arras-energy/arras-climate" \
-	    "arras-pypower @ git+https://github.com/arras-energy/arras-pypower" \
-	    "arras-tape @ git+https://github.com/arras-energy/arras-tape"
-
-Tests that use
+`git` and `pip`). No test loads a gridlabd module package: the tests
+that name a module `powerflow` register stand-in classes for it
+(`test_model.py`, `test_module.py`, `test_oclass.py`), so no module
+distribution is installed for them. The module packages, including
+`powerflow` (`arras-energy/arras-powerflow` since #103), have their own
+tests in their repositories. Tests that use
 the user folder point `ARRAS_USERDIR` at a temporary folder, so nothing is
 written to `~/.arras`.
 
@@ -310,10 +307,10 @@ property type of a test class with `get_*()` (units converted to the
 property's, hexadecimal integers, sets, booleans, quoted text),
 writing them with `set_*()` (enumeration keywords, booleans, notations),
 exact round trips, `notation()`, and the unit cache across classes of the
-same name. The `commercial`, `generators`, `pypower`, and `residential`
-modules' tests (`arras-energy/arras-commercial`,
-`arras-energy/arras-generators`, `arras-energy/arras-pypower`,
-`arras-energy/arras-residential`) and the tests of `powerflow` exercise
+same name. The `commercial`, `generators`, `powerflow`, `pypower`, and
+`residential` modules' tests (`arras-energy/arras-commercial`,
+`arras-energy/arras-generators`, `arras-energy/arras-powerflow`,
+`arras-energy/arras-pypower`, `arras-energy/arras-residential`) exercise
 the same code through their classes.
 
 Run it alone with:

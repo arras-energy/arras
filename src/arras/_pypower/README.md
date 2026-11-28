@@ -8,8 +8,9 @@ They are vendored because the `pypower` module package (distribution
 `arras-pypower`) takes the top-level name `pypower`, which is also
 PYPOWER's import name, so PYPOWER cannot be installed beside it and
 imported. They are in `arras` (as `arras._pypower`) because both the
-`powerflow` package of `arras` and the `pypower` package of
-`arras-pypower` use them; until `pypower` moved to its own distribution
+`powerflow` package of `arras-powerflow` (in `arras` until
+arras-energy/arras#103) and the `pypower` package of `arras-pypower` use
+them; until `pypower` moved to its own distribution
 (arras-energy/arras#95) they were `pypower._pypower`.
 
 Source: `PYPOWER-5.1.16.tar.gz` from PyPI, retrieved 2026-11-24. License:
