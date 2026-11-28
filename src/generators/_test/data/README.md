@@ -66,12 +66,12 @@ unchanged from `src/climate/_test/data/` (`arras` commit b14ce00,
 
 | File | Source | Size | Used by |
 | ---- | ------ | ---- | ------- |
-| `WA-Yakima_Air_Terminal.tmy3` | `arras-energy/gridlabd-weather`, `US/WA-Yakima_Air_Terminal.tmy3` (the file that `#weather get` downloads) | 1.7 MB | the autotests here (through `GLPATH`), `test_generators_solar.py`, `test_generators_windturb.py`, `test_generators_reference.py`; `src/commercial/_test/commercial_helpers.py`; formerly `src/residential/_test/conftest.py` (`arras-residential` has its own copy since #97) |
+| `WA-Yakima_Air_Terminal.tmy3` | `arras-energy/gridlabd-weather`, `US/WA-Yakima_Air_Terminal.tmy3` (the file that `#weather get` downloads) | 1.7 MB | the autotests here (through `GLPATH`), `test_generators_solar.py`, `test_generators_windturb.py`, `test_generators_reference.py`; formerly `src/residential/_test/conftest.py` and `src/commercial/_test/commercial_helpers.py` (`arras-residential` and `arras-commercial` have their own copies since #97 and #99) |
 | `reference/solar_position.csv`, `reference/solar_solpos.csv`, `reference/solar_ideal.csv` | written by gridlabd master 076e78a (`make_reference.py` in `arras-climate`, `src/climate/_test/data/reference/`): the `Insolation` of three `solar` objects every 15 minutes for two days with the Yakima weather | 6 kB each | `test_generators_reference.py` |
 
 The originals stay in `arras-climate`, whose tests also use them, and
-`arras-residential` has a copy of the TMY3 file (#97); update the copies
-together.
+`arras-residential` and `arras-commercial` have copies of the TMY3 file
+(#97, #99); update the copies together.
 
 Not ported: the autotests that need the CA-Chino weather file
 (`test_solar_tilt`, `test_solar_orientation`, `test_solar_shading`,
