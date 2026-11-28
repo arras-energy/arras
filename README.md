@@ -271,14 +271,13 @@ Legacy inverters in `CONSTANT_PF` mode and four-quadrant inverters in `CONSTANT_
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e . pytest pytest-cov
-pip install --no-deps "arras-assert @ git+https://github.com/arras-energy/arras-assert" \
-    "arras-climate @ git+https://github.com/arras-energy/arras-climate" \
+pip install --no-deps "arras-climate @ git+https://github.com/arras-energy/arras-climate" \
     "arras-pypower @ git+https://github.com/arras-energy/arras-pypower" \
     "arras-tape @ git+https://github.com/arras-energy/arras-tape"
 pytest --cov
 ```
 
-The tests of the module packages use the `assert`, `climate`, `pypower`, and `tape` modules, so `arras-assert`, `arras-climate`, `arras-pypower`, and `arras-tape` are installed for them; `--no-deps` keeps the `arras` of the working copy. The tests install nothing themselves (`conftest.py` turns module installs off). The modules' own tests are in [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert), [arras-energy/arras-climate](https://github.com/arras-energy/arras-climate), [arras-energy/arras-commercial](https://github.com/arras-energy/arras-commercial), [arras-energy/arras-generators](https://github.com/arras-energy/arras-generators), [arras-energy/arras-pypower](https://github.com/arras-energy/arras-pypower), [arras-energy/arras-residential](https://github.com/arras-energy/arras-residential), and [arras-energy/arras-tape](https://github.com/arras-energy/arras-tape). No `arras` test loads `commercial`, `generators`, or `residential`, so `arras-commercial`, `arras-generators`, and `arras-residential` are not installed for them.
+The `powerflow` tests use the `climate`, `pypower`, and `tape` modules, so `arras-climate`, `arras-pypower`, and `arras-tape` are installed for them; `--no-deps` keeps the `arras` of the working copy. The tests install nothing themselves (`conftest.py` turns module installs off). The modules' own tests are in [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert), [arras-energy/arras-climate](https://github.com/arras-energy/arras-climate), [arras-energy/arras-commercial](https://github.com/arras-energy/arras-commercial), [arras-energy/arras-generators](https://github.com/arras-energy/arras-generators), [arras-energy/arras-pypower](https://github.com/arras-energy/arras-pypower), [arras-energy/arras-residential](https://github.com/arras-energy/arras-residential), and [arras-energy/arras-tape](https://github.com/arras-energy/arras-tape). No `arras` test loads `assert`, `commercial`, `generators`, or `residential`, so `arras-assert`, `arras-commercial`, `arras-generators`, and `arras-residential` are not installed for them.
 
 See `src/arras/_test/README.md` and `src/powerflow/_test/README.md` for what the tests check. The coverage report for `main` is published at https://arras-energy.github.io/arras/coverage/.
 

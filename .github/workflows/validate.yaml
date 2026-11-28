@@ -42,10 +42,9 @@ jobs:
       run: |
         pip install --upgrade pip
         pip install . pytest pytest-cov pylint   # non-editable: catches packaging mistakes
-        # the tests of the other modules use the assert, climate, pypower, and tape modules, which
-        # are in their own distributions; --no-deps keeps the arras just installed from this checkout
-        pip install --no-deps "arras-assert @ git+https://github.com/arras-energy/arras-assert" \
-          "arras-climate @ git+https://github.com/arras-energy/arras-climate" \
+        # the powerflow tests use the climate, pypower, and tape modules, which are in their
+        # own distributions; --no-deps keeps the arras just installed from this checkout
+        pip install --no-deps "arras-climate @ git+https://github.com/arras-energy/arras-climate" \
           "arras-pypower @ git+https://github.com/arras-energy/arras-pypower" \
           "arras-tape @ git+https://github.com/arras-energy/arras-tape"
 
