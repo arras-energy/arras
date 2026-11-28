@@ -1,0 +1,41 @@
+// gridlabd autotest module/residential/autotest/test_evcharger_det_m1_default.glm, with the time zone "America/Los_Angeles" for PST+8PDT and the files in this folder
+// Test file for evcharger_det device
+// Update interval check
+
+clock {
+     timezone "America/Los_Angeles";
+     starttime '2009-06-01 00:00:00';
+     stoptime '2009-06-05 00:00:00';
+}
+
+module tape;
+module residential {
+	implicit_enduses NONE;
+	};
+module assert;
+
+//Default house
+object house {
+     name house_for_sake_of_a_house;
+	 object recorder {	//Here just to push the simulation
+		property hvac_load;
+		interval 3600;
+		file "driverfile.csv";
+		};
+}
+
+//CSV-populated file
+object evcharger_det {
+	name ev_file_default;
+	parent house_for_sake_of_a_house;
+	battery_SOC 60.8696;	//Makes assert happier
+	object double_assert {
+		target battery_SOC;
+		within 0.01;
+		object player {
+			file "data_EV_det_output_m1_default.player";
+			property value;
+			};
+		};
+}
+
