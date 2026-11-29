@@ -123,7 +123,12 @@ Fast, self-contained tests of `arras.model`:
   conversion, transforms and filters, `strict=False`, and `check()`;
 - GLM reading: a sample model with nested objects, `:..COUNT` and
   `:FIRST..LAST`, `inherit`, `@NAME`, multi-line and structured values,
-  every supported directive and macro, `#include` and its search of the
+  every supported directive and macro (`#if` and its operators,
+  `literal_if`, and `relax_undefined_if`, `#ifexist`/`#ifmissing`,
+  environment variables in `#ifdef`, `#for` loops, `#insert`,
+  `#include using(...)` and `(COMMAND)`, `#setenv`, `#exec`, `#system`,
+  `#start`/`#wait`, `#sleep`, `#version`, `#output`, `#on_exit`, and the
+  refused macros), `#include` and its search of the
   working folder, the user `include` and `share` folders, and `GLPATH`,
   `Model.module_loader`, and the error message and line number for each
   kind of bad input;
@@ -133,6 +138,8 @@ Fast, self-contained tests of `arras.model`:
 - JSON objects list class defaults for unset `PUBLIC` properties (type
   defaults for GLM-declared properties), in gridlabd's order, unless
   `filesave_options` has `MINIMAL`;
+- the macros that run shell commands (`touch`, `true`, `exit`, `echo`)
+  run them in pytest's temporary folder; no test downloads a URL;
 - `data/case14.json`, written by gridlabd 4.3.11 (see `data/README.md`):
   read, checked, compared with the original objects, and written back as
   JSON and GLM;
@@ -223,7 +230,7 @@ Fast, self-contained tests of `arras.runner` and `arras.main`:
   `quiet`, `verbose`, `warn`, and `debug` toggles, shell handlers and their
   environment, and handler modules imported from the working folder;
 - the command line: files, `-D`, `-o`, `-c`, `-C`, `-I`, option values and
-  errors, and output files; `main()` printing the output as it arrives;
+  errors, output files, and the GLM `#output` and `#on_exit` macros; `main()` printing the output as it arrives;
 - the progress callback (argument selection, stop by returning `False`,
   callbacks that raise) and background runs with `wait()` and `stop()`;
 - module solvers in the loop: call order relative to the object handlers,
