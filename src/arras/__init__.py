@@ -59,46 +59,46 @@ model loads a module that no installed package provides,
 `arras.model.install_module()` installs its distribution with `pip` if the
 repository exists (set `ARRAS_MODULE_INSTALL=0` to turn this off):
 
--  `assert` (distribution `arras-assert`,
+-  `assert` (distribution [`arras-assert`](https://github.com/arras-energy/arras-assert),
    [documentation](https://arras-energy.github.io/arras-assert)): the
    `assert`, `double_assert`, `complex_assert`, `enum_assert`, and
    `int_assert` classes, whose objects stop a simulation when a property
    check fails
--  `climate` (distribution `arras-climate`,
+-  `climate` (distribution [`arras-climate`](https://github.com/arras-energy/arras-climate),
    [documentation](https://arras-energy.github.io/arras-climate)): the
    `climate`, `weather`, and `csv_reader` classes, whose objects give the
    weather of a site from TMY2, TMY3, or CSV weather files, with the solar
    position, the solar flux, and an optional cloud model
--  `commercial` (distribution `arras-commercial`,
+-  `commercial` (distribution [`arras-commercial`](https://github.com/arras-energy/arras-commercial),
    [documentation](https://arras-energy.github.io/arras-commercial)): the
    `office`, `multizone`, `ceus`, and `parking` classes, whose objects
    model commercial buildings and their loads on `powerflow` meters and
    loads
--  `generators` (distribution `arras-generators`,
+-  `generators` (distribution [`arras-generators`](https://github.com/arras-energy/arras-generators),
    [documentation](https://arras-energy.github.io/arras-generators)): the
    `diesel_dg`, `windturb_dg`, `inverter`, `battery`, and `solar`
    classes, whose objects model distributed generation (photovoltaic
    arrays, inverters, batteries, wind turbines, and diesel generators) on
    `powerflow` meters
--  `powerflow` (distribution `arras-powerflow`,
+-  `powerflow` (distribution [`arras-powerflow`](https://github.com/arras-energy/arras-powerflow),
    [documentation](https://arras-energy.github.io/arras-powerflow)): the
    56 classes of gridlabd's powerflow module (`node`, `link`, `line`,
    `transformer`, `regulator`, `switch`, `capacitor`, `load`, `meter`,
    the triplex classes, ...), whose objects form a distribution network
    whose unbalanced three-phase power flow is solved by the vendored
    PYPOWER
--  `pypower` (distribution `arras-pypower`,
+-  `pypower` (distribution [`arras-pypower`](https://github.com/arras-energy/arras-pypower),
    [documentation](https://arras-energy.github.io/arras-pypower)): the
    `bus`, `branch`, `dcline`, `gen`, `gencost`, `geodata`, `load`,
    `powerplant`, `powerline`, `relay`, `scada`, `shunt`, `transformer`,
    and `weather` classes, whose objects form a transmission network
    solved by the vendored PYPOWER power flow or optimal power flow
--  `residential` (distribution `arras-residential`,
+-  `residential` (distribution [`arras-residential`](https://github.com/arras-energy/arras-residential),
    [documentation](https://arras-energy.github.io/arras-residential)): the
    `house` class and its enduse loads (`ZIPload`, `waterheater`, `lights`,
    `evcharger`, ...), and `rbsa`, whose objects model homes and their
    loads on `powerflow` triplex meters
--  `tape` (distribution `arras-tape`,
+-  `tape` (distribution [`arras-tape`](https://github.com/arras-energy/arras-tape),
    [documentation](https://arras-energy.github.io/arras-tape)): players,
    shapers, recorders, collectors, histograms, and metrics collectors,
    whose objects read values from files into a model and write property
