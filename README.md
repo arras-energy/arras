@@ -117,6 +117,7 @@ pip install "arras-commercial @ git+https://github.com/arras-energy/arras-commer
 pip install "arras-generators @ git+https://github.com/arras-energy/arras-generators"
 pip install "arras-powerflow @ git+https://github.com/arras-energy/arras-powerflow"
 pip install "arras-pypower @ git+https://github.com/arras-energy/arras-pypower"
+pip install "arras-reliability @ git+https://github.com/arras-energy/arras-reliability"
 pip install "arras-residential @ git+https://github.com/arras-energy/arras-residential"
 pip install "arras-tape @ git+https://github.com/arras-energy/arras-tape"
 ```
@@ -258,6 +259,21 @@ object solar {
 
 Legacy inverters in `CONSTANT_PF` mode and four-quadrant inverters in `CONSTANT_PF` and `CONSTANT_PQ` modes are ported, as are batteries (the internal model under an inverter and the legacy model on a meter), wind turbines driven by a `climate` object, and diesel generators in their constant-voltage and constant-PQ modes; the other modes, the other generators classes, and deltamode are to follow. See the [`generators` documentation](https://arras-energy.github.io/arras-generators) for the classes and the differences from gridlabd.
 
+The `reliability` module (distribution `arras-reliability`) supports studies of the reliability impacts of technologies: `eventgen` objects fault objects of the model at random, manual, added, or external times and restore them, `metrics` objects count the customers each event interrupts and have a powerflow `power_metrics` object compute the IEEE 1366 indices, with a report file, and `cost` objects add up the end-user costs of the outages a `triplex_meter`'s customer sees. `arras-powerflow` does not port faults yet (its links do not publish `create_fault` and `fix_fault`, and its meters do not set `customer_interrupted`), so until it does `eventgen` cannot fault powerflow objects, and `metrics` and `cost` work with the interruptions written to the meters, here by a `tape` player that reads a ten-hour outage from `outage.csv`:
+
+```
+module powerflow;
+module reliability;
+module tape;
+object triplex_meter {
+    name m; phases AS; nominal_voltage 120; bustype SWING;
+    object player { file "outage.csv"; property "customer_interrupted"; };
+}
+object cost { name c; parent m; type "FOOD|LIGHTS"; }
+```
+
+Deltamode is not supported. See the [`reliability` documentation](https://arras-energy.github.io/arras-reliability) for the classes, the module globals, the functions the classes call on the objects of other modules, and the differences from gridlabd.
+
 ## Testing
 
 ```bash
@@ -266,7 +282,7 @@ pip install -e . pytest pytest-cov
 pytest --cov
 ```
 
-The tests load no gridlabd module package (the tests that name a module `powerflow` register stand-in classes for it), so no module distribution is installed for them, and they install nothing themselves (`conftest.py` turns module installs off). The modules' own tests are in [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert), [arras-energy/arras-climate](https://github.com/arras-energy/arras-climate), [arras-energy/arras-commercial](https://github.com/arras-energy/arras-commercial), [arras-energy/arras-generators](https://github.com/arras-energy/arras-generators), [arras-energy/arras-powerflow](https://github.com/arras-energy/arras-powerflow), [arras-energy/arras-pypower](https://github.com/arras-energy/arras-pypower), [arras-energy/arras-residential](https://github.com/arras-energy/arras-residential), and [arras-energy/arras-tape](https://github.com/arras-energy/arras-tape). A change to the private modules that the module packages import (`arras._core`, `arras._find`, `arras._values`, `arras._pypower`) is checked against those repositories' tests before it is merged.
+The tests load no gridlabd module package (the tests that name a module `powerflow` register stand-in classes for it), so no module distribution is installed for them, and they install nothing themselves (`conftest.py` turns module installs off). The modules' own tests are in [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert), [arras-energy/arras-climate](https://github.com/arras-energy/arras-climate), [arras-energy/arras-commercial](https://github.com/arras-energy/arras-commercial), [arras-energy/arras-generators](https://github.com/arras-energy/arras-generators), [arras-energy/arras-powerflow](https://github.com/arras-energy/arras-powerflow), [arras-energy/arras-pypower](https://github.com/arras-energy/arras-pypower), [arras-energy/arras-reliability](https://github.com/arras-energy/arras-reliability), [arras-energy/arras-residential](https://github.com/arras-energy/arras-residential), and [arras-energy/arras-tape](https://github.com/arras-energy/arras-tape). A change to the private modules that the module packages import (`arras._core`, `arras._find`, `arras._values`, `arras._pypower`) is checked against those repositories' tests before it is merged.
 
 See `src/arras/_test/README.md` for what the tests check. The coverage report for `main` is published at https://arras-energy.github.io/arras/coverage/.
 

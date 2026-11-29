@@ -93,6 +93,13 @@ repository exists (set `ARRAS_MODULE_INSTALL=0` to turn this off):
    `powerplant`, `powerline`, `relay`, `scada`, `shunt`, `transformer`,
    and `weather` classes, whose objects form a transmission network
    solved by the vendored PYPOWER power flow or optimal power flow
+-  `reliability` (distribution [`arras-reliability`](https://github.com/arras-energy/arras-reliability),
+   [documentation](https://arras-energy.github.io/arras-reliability)): the
+   `metrics`, `eventgen`, and `cost` classes, whose objects generate fault
+   events, count the customers each event interrupts and compute the
+   IEEE 1366 reliability indices with a powerflow `power_metrics` object,
+   and add up the end-user costs of the outages a triplex meter's
+   customer sees
 -  `residential` (distribution [`arras-residential`](https://github.com/arras-energy/arras-residential),
    [documentation](https://arras-energy.github.io/arras-residential)): the
    `house` class and its enduse loads (`ZIPload`, `waterheater`, `lights`,
