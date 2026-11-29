@@ -127,6 +127,13 @@ expected to satisfy:
 12. A handler or solver may call `Runner.current().setexitcode(code)` to
     end a run that otherwise succeeds with `code`, as gridlabd's
     `exec_setexitcode()` does; the run goes on.
+13. When the run ends, also after a failure, the files named by GLM
+    `#output` macros (`arras.model.Model.outputs`) are written before the
+    `-o` file, and then the GLM `#on_exit CODE COMMAND` commands
+    (`arras.model.Model.on_exit`) run in order: those whose `CODE` is the
+    exit code, and those with `CODE` -1 when the exit code is not 0. A
+    command that fails ends the run with the command's exit code, as
+    `GldMain::run_on_exit()` does.
 
 Event handlers
 --------------
@@ -264,7 +271,7 @@ Caveats
 - `-W`, `-M`, and gridlabd's other options are not supported, nor are
   realtime mode, deltamode (a warning is written when a module has a
   `deltamode_desired` solver), multithreading, link and instance times,
-  filters, and `#exec` and script events.
+  filters, and script events.
 - `${PYTHON ...}`, `${SHELL ...}`, `python:` handlers, and shell handlers
   run code. Do not run untrusted models.
 
@@ -597,6 +604,7 @@ class Runner: # pylint: disable=too-many-instance-attributes
             code = exitcodes.EXCEPTION
         finally:
             Runner._local.runner = previous
+        code = self._on_exit(code)
         self.returncode = code
         try:
             self._report(final=True)
@@ -663,8 +671,26 @@ class Runner: # pylint: disable=too-many-instance-attributes
             raise _Failure(exitcodes.ARGERR, "no model file specified")
         return options
 
+    def _on_exit(self, code:int) -> int:
+        """Run the GLM `#on_exit` commands for the exit code, as
+        `GldMain::run_on_exit()` does; returns the exit code"""
+        for xc, command in self.model.on_exit:
+            if xc == code or (code != 0 and xc == -1):
+                result = subprocess.run(command, shell=True, check=False).returncode
+                if result != 0:
+                    self.error(f"on_exit {xc} '{command}' command failed (return code {result})")
+                    return result
+                self._verbose(f"running on_exit({xc},'{command}') -> code {result}")
+        return code
+
     def _save(self) -> None:
         from arras.model import ModelError # pylint: disable=import-outside-toplevel
+        for output in self.model.outputs:
+            try:
+                self.model.write(output)
+            except (ModelError, OSError) as err:
+                raise _Failure(exitcodes.IOERR, f"unable to save model to '{output}': {err}") from err
+            self._verbose(f"model saved to '{output}'")
         savefile = self.model.globals.getvalue("savefile")
         if savefile:
             try:

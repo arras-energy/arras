@@ -487,6 +487,24 @@ def test_output_error(tmp_path):
     assert runner.returncode == exitcodes.IOERR
     assert "unable to save model" in runner.stderr[-1]
 
+
+def test_output_and_on_exit_macros(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    model = make('object thing { name a; }\n#output "macro.json"\n#on_exit 0 touch ok.txt\n'
+        '#on_exit -1 touch failed.txt\n#on_exit 2 touch two.txt\n')
+    runner = Runner("-v", "-o", "saved.glm", model=model)
+    assert runner.returncode == exitcodes.SUCCESS
+    assert (tmp_path / "macro.json").exists() and (tmp_path / "saved.glm").exists()
+    assert (tmp_path / "ok.txt").exists() and not (tmp_path / "failed.txt").exists() and not (tmp_path / "two.txt").exists()
+    assert any("running on_exit(0,'touch ok.txt') -> code 0" in x for x in runner.stderr)
+    model = make('object thing { name a; }\n#on_exit 0 exit 5\n#on_exit 0 touch never.txt\n')
+    runner = Runner(model=model)
+    assert runner.returncode == 5 and not (tmp_path / "never.txt").exists()
+    assert any("on_exit 0 'exit 5' command failed (return code 5)" in x for x in runner.stderr)
+    model = make('object thing { name a; }\n#output "bad.txt"\n#on_exit -1 touch failed.txt\n')
+    runner = Runner(model=model)
+    assert runner.returncode == exitcodes.IOERR and (tmp_path / "failed.txt").exists()
+
 def test_message_flags():
     model = make('object thing { name "a"; on_sync "python:test_runner.hourly"; }')
     runner = Runner("--debug", "-v", model=model)

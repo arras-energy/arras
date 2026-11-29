@@ -467,7 +467,7 @@ def test_glm_macros(model, caplog):
     assert model.globals.get("X") == "two" and model.globals.get("mod::x") == "2"
     for text, message in [
             ("#error stop here\n", r"\(text\)\(1\): #error stop here"),
-            ("\n#for x in 1 2\n", r"\(text\)\(2\): macro '#for' is not supported"),
+            ("\n#begin python\n", r"\(text\)\(2\): macro '#begin' is not supported"),
             ("#set nothing=1\n", "strict naming"),
             ("#set nothing\n", "not formatted as NAME=VALUE"),
             ("#else\n", "#else without"),
@@ -477,6 +477,120 @@ def test_glm_macros(model, caplog):
             ]:
         with pytest.raises(ModelError, match=message):
             model.read_glm(text)
+
+def test_glm_if_macros(model, tmp_path, monkeypatch):
+    model.read_glm("#define V=abc\n"
+        "#if ${V} == abc\n#define A=1\n#endif\n"
+        "#if ${V} != abc\n#define B=1\n#else\n#define C=1\n#endif\n"
+        "#if ${V} < abd\n#define D=1\n#endif\n"
+        "#if \"${V}\" in \"b\"\n#define E=1\n#endif\n"
+        "#if ${V} not_in b\n#define F=1\n#endif\n"
+        "#if ${V}>=abc\n#define G=1\n#endif\n"
+        "#ifdef NOTDEFINED\n#if ${undefined} == x\n#endif\n#endif\n")
+    assert [x for x in "ABCDEFG" if model.globals.isdefined(x)] == ["A", "C", "D", "E", "G"]
+    model.globals.set("literal_if", "FALSE")
+    model.read_glm("#if V == abc\n#define H=1\n#endif\n")
+    assert model.globals.isdefined("H")
+    with pytest.raises(ModelError, match=r"\(text\)\(1\): W is not defined"):
+        model.read_glm("#if W == abc\n#endif\n")
+    model.globals.set("relax_undefined_if", "TRUE")
+    model.read_glm("#if W != x\n#define I=1\n#endif\n")
+    model.globals.set("literal_if", "TRUE")
+    (tmp_path / "here.glm").write_text("")
+    monkeypatch.setenv("ARRAS_TEST_ENV", "1")
+    model.read_glm(f"#ifexist \"{tmp_path / 'here.glm'}\"\n#define J=1\n#endif\n"
+        f"#ifmissing {tmp_path / 'here.glm'}\n#define K=1\n#endif\n"
+        f"#ifmissing {tmp_path / 'none.glm'}\n#define L=1\n#endif\n"
+        "#ifdef ARRAS_TEST_ENV\n#define M=1\n#endif\n#ifndef ARRAS_TEST_ENV\n#define N=1\n#endif\n")
+    assert [x for x in "IJKLMN" if model.globals.isdefined(x)] == ["I", "J", "L", "M"]
+    (tmp_path / "main.glm").write_text("#ifexist part.glm\n#define O=1\n#endif\n")
+    (tmp_path / "part.glm").write_text("")
+    model.read_glm(str(tmp_path / "main.glm"))
+    assert model.globals.isdefined("O")
+    for text, message in [
+            ("#if abc\n#endif\n", "#if macro statement syntax error"),
+            ("#if a <> b\n#endif\n", "operator <> is not recognized"),
+            ("#ifexist\n#endif\n", "#ifexist macro missing term"),
+            ("#ifdef V\n#else V\n#endif\n", "#else macro should not contain any terms"),
+            ("#if a == a\n", "missing #endif"),
+            ]:
+        with pytest.raises(ModelError, match=message):
+            model.read_glm(text)
+
+def test_glm_for_macro(model):
+    model.read_glm("#for N in 1 2 3\nobject node { name n${N}; } // node ${N}\n#ifdef X\n#endif\n#done\n"
+        "#ifdef NOTDEFINED\n#for M in 1\n#done\n#endif\n")
+    assert [x for x in model.objects if x.startswith("n")] == ["n1", "n2", "n3"]
+    assert model.globals.get("N") == "3"
+    model.read_glm("#for N in 4\nobject node { name n${N}; }\n#done\n")
+    assert "n4" in model.objects
+    for text, message in [
+            ("#for N in 1\n#for M in 2\n#done\n#done\n", r"\(text\)\(2\): nested #for macros are not supported"),
+            ("\n#for N in 1\nobject node {}\n", r"\(text\)\(2\): #for without #done"),
+            ("#for N\n#done\n", "#for macro is not formatted"),
+            ("#done\n", "#done without #for"),
+            ("#for N in 5\n#if a\n#done\n", r"\(text\)\(2\): #if macro statement syntax error"),
+            ]:
+        with pytest.raises(ModelError, match=message):
+            model.read_glm(text)
+
+def test_glm_include_macros(model, tmp_path):
+    (tmp_path / "part.glm").write_text("object node { name ${NAME}; nominal_voltage ${VOLTS}; }\n")
+    model.read_glm(f"#insert {tmp_path / 'part'}(NAME=p1,VOLTS=120)\n"
+        f"#include using(NAME=p2,VOLTS=240) \"{tmp_path / 'part.glm'}\"\n"
+        "#include (echo 'object node { name p3; }')\n")
+    assert model.get_property("p1", "nominal_voltage") == "120" and model.get_property("p2", "nominal_voltage") == "240"
+    assert "p3" in model.objects and model.globals.get("NAME") == "p2"
+    for text, message in [
+            ("#insert part\n", "#insert macro is not formatted"),
+            ("#include using(NAME) \"part.glm\"\n", "unable to set global NAME"),
+            ("#include [notaurl]\n", "unable to download 'notaurl'"),
+            ]:
+        with pytest.raises(ModelError, match=message):
+            model.read_glm(text)
+
+def test_glm_system_macros(model, tmp_path, monkeypatch, caplog):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("ARRAS_TEST_SETENV", raising=False)
+    with caplog.at_level(logging.DEBUG):
+        model.read_glm("#setenv ARRAS_TEST_SETENV=a=b\n#exec touch exec.txt\n#system exit 3\n"
+            "#start touch start.txt\n#wait\n#sleep 1\n#sleep bad\n#meta anything\n"
+            "#verbose said\n#debug detail\n"
+            "#output \"out.json\"\n#on_exit 0 true\n#on_exit -1 echo failed\n")
+    assert os.environ["ARRAS_TEST_SETENV"] == "a=b"
+    assert (tmp_path / "exec.txt").exists() and (tmp_path / "start.txt").exists()
+    assert "said" in caplog.text and "detail" in caplog.text
+    assert model.outputs == ["out.json"] and model.on_exit == [(0, "true"), (-1, "echo failed")]
+    for text, message in [
+            ("#exec false\n", r"#exec false -- system\('false'\) failed with status 1"),
+            ("#system exit 127\n", "failed with status 127"),
+            ("#exec\n", "#exec missing system call"),
+            ("#start\n", "#start missing system call"),
+            ("#setenv NOVALUE\n", "not formatted as NAME=VALUE"),
+            ("#output out.json\n", "#output missing filename"),
+            ("#output \"out.csv\" -f ami\n", "options '-f ami' are not supported"),
+            ("#on_exit true\n", "#on_exit syntax error"),
+            ("#binpath /bin\n", "#binpath is no longer supported, use PATH environment variable instead"),
+            ("#wget\n", "#wget missing url"),
+            ("#curl http://host/\n", "unable to extract basename"),
+            ("#save \"x.glm\"\n", "macro '#save' is not supported"),
+            ]:
+        with pytest.raises(ModelError, match=message):
+            model.read_glm(text)
+
+def test_glm_version_macro(model):
+    g = model.globals
+    major, minor, patch, build = (g.getvalue(f"version.{x}") for x in ("major", "minor", "patch", "build"))
+    branch = g.getvalue("version.branch")
+    for expression in [f"{major}.{minor}.{patch}", f"{major}.{minor}", f"-ge {major}.{minor}.{patch}",
+            f"-lt {major+1}.0.0", f"-gt {major-1}.0.0 -lt 0.0.0", f"-le {build}", f"-ne {build+1}",
+            branch, f"-ne not-{branch}"]:
+        model.read_glm(f"#version {expression}\n")
+    for expression, message in [(f"-gt {major}.{minor}.{patch}", "does not satisfy the version requirement"),
+            (f"-eq not-{branch}", "does not satisfy"), ("-xx 1.0", "expression '-xx' is invalid"),
+            ("-ge", "expression is invalid")]:
+        with pytest.raises(ModelError, match=message):
+            model.read_glm(f"#version {expression}\n")
 
 def test_glm_values(model):
     model.read_glm('object node {\n name a;\n notes """line 1\nline \\t2 "q" ""\n"""; code {x};\n}\n'

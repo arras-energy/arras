@@ -192,13 +192,35 @@ Caveats
   `parent`, event handlers), `object` (nested objects, `:ID`, `:..COUNT`,
   `:FIRST..LAST`), `global`, `modify`, `schedule`, `filter`, comments,
   `${...}` expansion (`arras.globals.Globals.expand`), and the macros
-  `#set`, `#define`, `#include`, `#ifdef`, `#ifndef`, `#else`, `#endif`,
-  `#print`, `#warning`, `#error`. Other macros (`#if`, `#for`, `#exec`,
-  `#input`, ...), class functions and code blocks, backtick expressions, and
+  `#set`, `#define`, `#include` (files, `using(...)`, `(COMMAND)`, and
+  `[URL]`), `#insert`, `#if`, `#ifdef`, `#ifndef`, `#ifexist`,
+  `#ifmissing`, `#else`, `#endif`, `#for` ... `#done`, `#setenv`,
+  `#print`, `#verbose`, `#debug`, `#warning`, `#error`, `#exec`,
+  `#system`, `#start`, `#wait`, `#sleep`, `#version`, `#wget`, `#curl`,
+  `#output`, `#on_exit`, and `#meta` (ignored), as gridlabd's
+  `GldLoader::process_macro()` runs them. `#output` and `#on_exit` only
+  record their arguments in `Model.outputs` and `Model.on_exit`;
+  `arras.runner.Runner` acts on them when a run ends. The macros that
+  act on the objects loaded so far (`#save`, `#write`, `#resolve`) or
+  that need the gridlabd executable or its converters and languages
+  (`#begin`, `#input`, `#option`, `#command`, `#gridlabd`, `#read`,
+  `#binpath`, `#libpath`, `#incpath`, and gridlabd subcommands named as
+  macros), class functions and code blocks, backtick expressions, and
   the `instance`, `link`, `script`, `dump`, `extern`, and `gui` directives
   raise `ModelError`.
-- `${PYTHON ...}` and `${SHELL ...}` expansions run code, as they do in
-  gridlabd. Do not read untrusted GLM files.
+- Macros run before any directive is read, so a macro sees the globals
+  that earlier macros and the command line set, not those that earlier
+  `global` directives set. `#if` tests compare text, as gridlabd's do;
+  its left side is a variable name only when the `literal_if` global is
+  false.
+- `#for` loops cannot be nested, as in gridlabd. The loop variable keeps
+  its last value after the loop.
+- `#include using(NAME=VALUE,...)` and `#insert` leave the globals they
+  set defined after the include, as gridlabd does.
+- `${PYTHON ...}` and `${SHELL ...}` expansions, `#exec`, `#system`,
+  `#start`, and `#include (COMMAND)` run code, and `#include [URL]`,
+  `#wget`, and `#curl` download files, as they do in gridlabd. Do not
+  read untrusted GLM files.
 
 Differences from gridlabd (as of gridlabd master 076e78a, 2026-08-16)
 -----------------------------------------------------------------
@@ -217,6 +239,19 @@ Differences from gridlabd (as of gridlabd master 076e78a, 2026-08-16)
    installed package provides the module and its repository exists
    (`install_module()`); gridlabd looks for module libraries only in its
    own folders.
+6. `#include <NAME>` reads the file `NAME` from the include folders;
+   gridlabd adds `#include <NAME>` to the C++ code of class functions.
+7. `#include [URL]` reads the downloaded text directly; gridlabd saves it
+   as `url_HASH.glm` in the working folder first. `#include (COMMAND)`
+   output is read as GLM, macros included.
+8. `#setenv NAME=VALUE` sets `NAME` to all the text after the first `=`;
+   gridlabd stops the value at the next `=`.
+9. `#ifexist` and `#ifmissing` look for the file where `#include` does
+   (difference 4).
+10. An `#if` inside a section that is not processed is not evaluated, and
+    a `#done` there is ignored. A malformed `using(...)` item, a nested
+    `#for`, or a `#for` without `#done` raises `ModelError`; gridlabd
+    reports some of these and goes on.
 
 References
 ----------
@@ -237,11 +272,13 @@ import re
 import sys
 import json
 import bisect
+import time
 import logging
 import datetime
 import importlib
 import importlib.metadata
 import subprocess
+import urllib.request
 from typing import Any, Callable, Iterable
 
 import arras.folders
@@ -626,6 +663,8 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
       `filter`, or the dict that gridlabd's JSON writer gives
     - `objects`: dict of `Object`, keyed on object name
     - `strict`: refuse values that fail validation (else log a warning)
+    - `outputs`: files written when a run ends (GLM `#output`)
+    - `on_exit`: `(code, command)` pairs run when a run ends (GLM `#on_exit`)
     """
 
     module_loader: Callable[[str],dict|str|None]|None = None
@@ -669,7 +708,13 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
         """Objects keyed on name"""
         self.strict = strict
         """Refuse values that fail validation"""
+        self.outputs: list[str] = []
+        """Files that `arras.runner.Runner` writes when the run ends (GLM `#output`)"""
+        self.on_exit: list[tuple[int,str]] = []
+        """Exit code and shell command pairs that `arras.runner.Runner`
+        runs when the run ends (GLM `#on_exit`)"""
         self._next_id = 0
+        self._processes: list[subprocess.Popen] = []
         if file is not None:
             self.read(file)
 
@@ -1608,16 +1653,28 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
         except OSError as err:
             raise ModelError(f"unable to read '{filename}' ({err})") from err
 
-    def _preprocess(self, text:str, filename:str, depth:int, stack:list) -> list[tuple[str,str,int]]:
+    def _preprocess(self, text:str, filename:str, depth:int, stack:list, first:int=1) -> list[tuple[str,str,int]]:
         """Remove comments, run macros, and expand `${...}`; returns
-        `(line, file, number)` for each output line"""
-        # pylint: disable=too-many-branches,too-many-statements,too-many-locals
+        `(line, file, number)` for each output line; `first` is the number
+        of the first line of `text`"""
+        # pylint: disable=too-many-branches,too-many-statements,too-many-locals,too-many-arguments,too-many-positional-arguments
         result = []
         multiline = False
         start = len(stack)
-        for number, line in enumerate(text.split("\n"), 1):
+        loop: tuple[str,str,int,list[str]]|None = None
+        for number, line in enumerate(text.split("\n"), first):
             line = line.rstrip("\r")
             where = f"{filename}({number})"
+            if loop is not None:
+                if not line.strip().startswith("#done"):
+                    if re.match(r"\s*#for\b", line):
+                        raise ModelError(f"{where}: nested #for macros are not supported")
+                    loop[3].append(line)
+                    continue
+                result.extend(self._for(loop, filename, depth, stack))
+                result.append(("", filename, number))
+                loop = None
+                continue
             active = all(stack)
             if multiline:
                 multiline = line.count('"""') % 2 == 0
@@ -1629,21 +1686,37 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
                 match = re.match(r"#(\w+)\s*(.*)$", stripped)
                 macro, arg = (match.group(1), match.group(2).strip()) if match else ("", "")
                 if macro in ("ifdef", "ifndef"):
-                    stack.append(self.globals.isdefined(arg) == (macro == "ifdef"))
+                    stack.append(self._isdefined(arg) == (macro == "ifdef"))
+                elif macro in ("if", "ifexist", "ifmissing"):
+                    stack.append(active and self._condition(macro, self._expand(arg, where), filename, where))
                 elif macro == "else":
                     if len(stack) <= start:
-                        raise ModelError(f"{where}: #else without #ifdef or #ifndef")
+                        raise ModelError(f"{where}: #else without #if, #ifdef, #ifndef, #ifexist, or #ifmissing")
+                    if arg:
+                        raise ModelError(f"{where}: #else macro should not contain any terms")
                     stack[-1] = not stack[-1]
                 elif macro == "endif":
                     if len(stack) <= start:
-                        raise ModelError(f"{where}: #endif without #ifdef or #ifndef")
+                        raise ModelError(f"{where}: #endif without #if, #ifdef, #ifndef, #ifexist, or #ifmissing")
                     stack.pop()
                 elif active:
                     arg = self._expand(arg, where)
-                    if macro == "include":
+                    if macro == "for":
+                        match = re.match(r"(\S+)\s+in[\s\"]+([^\n\"]*)", arg.strip('"'))
+                        if not match:
+                            raise ModelError(f"{where}: #for macro is not formatted as '#for VAR in LIST'")
+                        loop = (match.group(1), match.group(2), number, [])
+                    elif macro == "insert":
+                        match = re.match(r"([^(]+)\(([^)]*)\)", arg)
+                        if not match:
+                            raise ModelError(f"{where}: #insert macro is not formatted as '#insert NAME(VAR=VALUE,...)'")
+                        result.extend(self._include(f'using({match.group(2)}) "{match.group(1).strip()}.glm"', filename, depth, where, stack))
+                        continue
+                    elif macro == "include":
                         result.extend(self._include(arg, filename, depth, where, stack))
                         continue
-                    self._macro(macro, arg, where)
+                    else:
+                        self._macro(macro, arg, where)
                 result.append(("", filename, number))
                 continue
             if active:
@@ -1652,9 +1725,63 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
                 result.append((self._expand(line, where), filename, number))
             else:
                 result.append(("", filename, number))
+        if loop is not None:
+            raise ModelError(f"{filename}({loop[2]}): #for without #done")
         if len(stack) > start:
             raise ModelError(f"{filename}: missing #endif")
         return result
+
+    def _for(self, loop:tuple[str,str,int,list[str]], filename:str, depth:int, stack:list) -> list:
+        """Replay the body of a `#for` loop once for each value in its list"""
+        var, values, number, body = loop
+        result = []
+        for value in values.split():
+            try:
+                if self.globals.isdefined(var):
+                    self.globals.set(var, value)
+                else:
+                    self.globals.create(var, value, ptype="char1024")
+            except GlobalsError as err:
+                raise ModelError(f"{filename}({number}): {err}") from err
+            result.extend(self._preprocess("\n".join(body), filename, depth, stack, number+1))
+        return result
+
+    def _isdefined(self, name:str) -> bool:
+        """Test a name for `#ifdef` and `#ifndef`: a global variable or an
+        environment variable"""
+        return self.globals.isdefined(name) or (bool(name) and name in os.environ)
+
+    def _condition(self, macro:str, arg:str, filename:str, where:str) -> bool:
+        """Evaluate the condition of `#if`, `#ifexist`, or `#ifmissing`"""
+        if macro in ("ifexist", "ifmissing"):
+            if not arg:
+                raise ModelError(f"{where}: #{macro} macro missing term")
+            name = re.match(r'"([^"\n]*)', arg).group(1) if arg.startswith('"') else arg
+            return (self._find_file(name, filename) is not None) == (macro == "ifexist")
+        match = re.match(r'(?:"([^"]+)"|([^!<>=\s]+))\s*([!<>=inot_]{1,7})\s*(?:"([^"]+)"|(\S+))', arg)
+        if not match:
+            raise ModelError(f"{where}: #if macro statement syntax error")
+        left = match.group(1) if match.group(1) is not None else match.group(2)
+        op = match.group(3)
+        right = match.group(4) if match.group(4) is not None else match.group(5)
+        value = left if self.globals.getvalue("literal_if") else self.globals.get(left)
+        if value is None:
+            if not self.globals.getvalue("relax_undefined_if"):
+                raise ModelError(f"{where}: {left} is not defined")
+            value = ""
+        tests = {
+            "<": lambda a, b: a < b,
+            ">": lambda a, b: a > b,
+            ">=": lambda a, b: a >= b,
+            "<=": lambda a, b: a <= b,
+            "==": lambda a, b: a == b,
+            "!=": lambda a, b: a != b,
+            "in": lambda a, b: b in a,
+            "not_in": lambda a, b: b not in a,
+        }
+        if op not in tests:
+            raise ModelError(f"{where}: operator {op} is not recognized")
+        return tests[op](value, right)
 
     def _expand(self, text:str, where:str) -> str:
         if "${" not in text:
@@ -1664,22 +1791,54 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
         except GlobalsError as err:
             raise ModelError(f"{where}: {err}") from err
 
-    def _include(self, arg:str, filename:str, depth:int, where:str, stack:list) -> list:
-        name = arg.strip()
-        if len(name) >= 2 and name[0] + name[-1] in ('""', "<>"):
-            name = name[1:-1]
-        if depth >= MAXINCLUDE:
-            raise ModelError(f"{where}: #include nesting is too deep")
-        search = [os.path.dirname(filename) if filename != "(text)" else ""]
+    @staticmethod
+    def _find_file(name:str, filename:str) -> str|None:
+        """Find a file in the folder of `filename` and the include folders"""
+        if os.path.isabs(name):
+            return name if os.path.exists(name) else None
+        search = ["" if filename.startswith("(") or "://" in filename else os.path.dirname(filename)]
         path = arras.folders.search_path()
         search += path[:1] + [arras.folders.userdir("include")] + path[1:]
         for folder in search:
             path = os.path.join(folder, name)
-            if os.path.isfile(path):
-                return self._preprocess(self._read_file(path), path, depth+1, stack)
-        raise ModelError(f"{where}: #include file '{name}' is not found")
+            if os.path.exists(path):
+                return path
+        return None
+
+    def _include(self, arg:str, filename:str, depth:int, where:str, stack:list) -> list:
+        # pylint: disable=too-many-arguments,too-many-positional-arguments
+        term = arg.strip()
+        match = re.match(r"using\(([^)]*)\)\s*(.*)$", term)
+        if match:
+            for token in match.group(1).split(","):
+                assign = re.match(r"([^=]+)=(.+)$", token)
+                if not assign:
+                    raise ModelError(f"{where}: unable to set global {token}")
+                try:
+                    self.globals.push(assign.group(1), assign.group(2))
+                except GlobalsError as err:
+                    raise ModelError(f"{where}: {err}") from err
+            term = match.group(2).strip()
+        if depth >= MAXINCLUDE:
+            raise ModelError(f"{where}: #include nesting is too deep")
+        if len(term) >= 2 and term[0] + term[-1] == "[]":
+            return self._preprocess(_fetch(term[1:-1], where), term[1:-1], depth+1, stack)
+        if len(term) >= 2 and term[0] + term[-1] == "()":
+            command = term[1:-1]
+            done = subprocess.run(command, shell=True, capture_output=True, text=True, check=False)
+            if done.stderr:
+                _logger.error("%s: %s", where, done.stderr.strip())
+            return self._preprocess(done.stdout, f"({command})", depth+1, stack)
+        name = term
+        if len(name) >= 2 and name[0] + name[-1] in ('""', "<>"):
+            name = name[1:-1]
+        path = self._find_file(name, filename)
+        if path is None or not os.path.isfile(path):
+            raise ModelError(f"{where}: #include file '{name}' is not found")
+        return self._preprocess(self._read_file(path), path, depth+1, stack)
 
     def _macro(self, macro:str, arg:str, where:str) -> None:
+        # pylint: disable=too-many-branches,too-many-statements
         try:
             if macro in ("set", "define"):
                 match = re.match(r"([^\s=]+)\s*=\s*(.*)$", arg)
@@ -1696,10 +1855,99 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
                 getattr(_logger, {"print":"info","verbose":"info"}.get(macro, macro))("%s: %s", where, arg)
             elif macro == "error":
                 raise ModelError(f"{where}: #error {arg}")
+            elif macro == "setenv":
+                name, equals, value = arg.partition("=")
+                if not name or not equals:
+                    raise ModelError(f"{where}: #setenv {arg} is not formatted as NAME=VALUE")
+                os.environ[name] = value
+            elif macro in ("exec", "system"):
+                if not arg:
+                    raise ModelError(f"{where}: #{macro} missing system call")
+                code = subprocess.run(arg, shell=True, check=False).returncode
+                if code == 127 or (macro == "exec" and code != 0):
+                    raise ModelError(f"{where}: #{macro} {arg} -- system('{arg}') failed with status {code}")
+            elif macro == "start":
+                if not arg:
+                    raise ModelError(f"{where}: #start missing system call")
+                self._processes.append(subprocess.Popen(arg, shell=True)) # pylint: disable=consider-using-with
+            elif macro == "wait":
+                while self._processes:
+                    self._processes.pop(0).wait()
+            elif macro == "sleep":
+                match = re.match(r"[-+]?\d+", arg)
+                msec = int(match.group(0)) if match else 0
+                if msec > 0:
+                    time.sleep(msec / 1000)
+            elif macro == "version":
+                if not self._version_check(arg):
+                    raise ModelError(f"{where}: version '{self.globals.get('version')}' does not satisfy the version requirement '{arg}'")
+            elif macro in ("wget", "curl"):
+                match = re.match(r"(\S+)(?:\s+(.+))?$", arg)
+                if not match:
+                    raise ModelError(f"{where}: #{macro} missing url")
+                url, file = match.group(1), match.group(2)
+                if file is None:
+                    file = url.rstrip().rsplit("/", 1)[-1] if "/" in url else ""
+                    if not file:
+                        raise ModelError(f"{where}: unable to extract basename of URL '{url}'")
+                try:
+                    with open(file, "w", encoding="utf-8") as fh:
+                        fh.write(_fetch(url, where))
+                except OSError as err:
+                    raise ModelError(f"{where}: unable to save URL '{url}' as '{file}' ({err})") from err
+            elif macro == "output":
+                match = re.match(r'"([^"]+)"\s*(.*)$', arg)
+                if not match:
+                    raise ModelError(f"{where}: #output missing filename")
+                if match.group(2):
+                    raise ModelError(f"{where}: #output options '{match.group(2)}' are not supported")
+                self.outputs.append(match.group(1))
+            elif macro == "on_exit":
+                match = re.match(r"([-+]?\d+)\s+(\S.*)$", arg)
+                if not match:
+                    raise ModelError(f"{where}: #on_exit syntax error")
+                self.on_exit.append((int(match.group(1)), match.group(2)))
+            elif macro == "meta":
+                pass
+            elif macro in ("binpath", "libpath", "incpath"):
+                instead = {"binpath": "PATH", "libpath": "LDFLAGS", "incpath": "CXXFLAGS"}[macro]
+                raise ModelError(f"{where}: #{macro} is no longer supported, use {instead} environment variable instead")
+            elif macro == "done":
+                raise ModelError(f"{where}: #done without #for")
             else:
                 raise ModelError(f"{where}: macro '#{macro}' is not supported")
         except GlobalsError as err:
             raise ModelError(f"{where}: {err}") from err
+
+    def _version_check(self, expression:str) -> bool:
+        """Test the version against a `#version` expression (gridlabd
+        `version_check()` in `source/version.cpp`)"""
+        criteria, invert, ok, done = 0, False, False, False
+        version = [int(self.globals.getvalue(f"version.{x}")) for x in ("major", "minor", "patch", "build")]
+        options = {"-lt": (-1, False), "-le": (1, True), "-eq": (0, False),
+            "-ge": (-1, True), "-gt": (1, False), "-ne": (0, True)}
+        for item in expression.split():
+            if item.startswith("-"):
+                if item not in options:
+                    raise ModelError(f"version_check(expression='{expression}'): expression '{item}' is invalid")
+                criteria, invert = options[item]
+                continue
+            match = re.match(r"(\d+)\.(\d+)(?:\.(\d+))?", item)
+            if match:
+                patch = int(match.group(3)) if match.group(3) is not None else version[2]
+                value1 = "%06u.%06u.%06u" % tuple(version[:3]) # pylint: disable=consider-using-f-string
+                value2 = f"{int(match.group(1)):06d}.{int(match.group(2)):06d}.{patch:06d}"
+            elif re.match(r"\d+", item):
+                build = int(re.match(r"\d+", item).group(0))
+                value1, value2 = f"{version[3]:06d}", f"{build:06d}"
+            else:
+                value1, value2 = str(self.globals.getvalue("version.branch")), item
+            result = (value1 > value2) - (value1 < value2)
+            ok |= (result == criteria) ^ invert
+            done = True
+        if not done:
+            raise ModelError(f"version_check(expression='{expression}'): expression is invalid")
+        return ok
 
     def _directive(self, scanner:_Scanner) -> None:
         if scanner.literal(";"):
@@ -2035,6 +2283,14 @@ def _lacks(oclass:Class, key:str) -> bool:
 
 def _event(key:str) -> bool:
     return key.startswith("on_") and key[3:] in EVENTS
+
+def _fetch(url:str, where:str) -> str:
+    """Download the text at `url` (for `#include [URL]`, `#wget`, and `#curl`)"""
+    try:
+        with urllib.request.urlopen(url, timeout=60) as response: # nosec: the GLM names the URL
+            return response.read().decode("utf-8")
+    except (OSError, ValueError, UnicodeDecodeError) as err:
+        raise ModelError(f"{where}: unable to download '{url}' ({err})") from err
 
 def _uncomment(line:str) -> str:
     """Remove a `//` comment that is not inside double quotes"""
