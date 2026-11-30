@@ -2,3 +2,5 @@
 # PYPOWER solver vendored in src/arras/_pypower
 numpy
 scipy
+# the model editor's page server (arras --edit, arras.editor)
+flask
