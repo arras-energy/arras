@@ -31,6 +31,11 @@ def main(args:list[str]=None):
         if args is None:
             args = sys.argv[1:] if len(sys.argv) > 1 else []
 
+        if "--edit" in args:
+            # the model editor (decision 16.1); its options are its own
+            from arras.editor import cli as editor_cli # pylint: disable=import-outside-toplevel
+            return editor_cli.main([x for x in args if x != "--edit"])
+
         result = arras.runner.Runner(*args, progress=_print)
         return result.returncode
 

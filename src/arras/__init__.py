@@ -19,6 +19,9 @@ Command-line options
 -  `--warn|-w`: Toggles display of warning messages
 -  `--debug`: Toggles display of debug messages
 
+-  `--edit [FILE] [OPTIONS]`: Opens the Arras Energy model editor in a browser
+   instead of running a simulation (see `arras.editor`)
+
 Other gridlabd options are not supported (exit code `arras.exitcodes.ARGERR`).
 See `arras.runner` for the simulation, the event handlers that give objects
 behavior, background runs, and the progress callback.
@@ -47,6 +50,11 @@ Python API
 -  `arras.runner.Runner`: quasi-steady time-series simulation of a model,
    in the foreground or in a background thread with a progress callback
    (see `arras.runner`)
+-  `arras.editor`: the model editor that `arras --edit` opens in a browser
+   (projects of model and data files, the editors that module
+   distributions provide for the modules a model uses, and a text editor),
+   and `arras.editor.Editor`, the API a module distribution implements to
+   provide its editor (see `arras.editor`)
 
 gridlabd modules in Python
 --------------------------
@@ -122,6 +130,7 @@ import arras.runner as runner
 import arras.units
 import arras.model
 import arras.module
+import arras.editor
 
 from arras.globals import Globals, GlobalsError
 from arras.oclass import Class, ClassError

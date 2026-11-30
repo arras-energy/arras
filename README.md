@@ -274,6 +274,25 @@ object cost { name c; parent m; type "FOOD|LIGHTS"; }
 
 Deltamode is not supported. See the [`reliability` documentation](https://arras-energy.github.io/arras-reliability) for the classes, the module globals, the functions the classes call on the objects of other modules, and the differences from gridlabd.
 
+## Model editor
+
+`arras --edit` opens the Arras Energy model editor in a browser. Its page manages projects, folders that collect the models, data, runs, and outputs of one study (in `~/arras-projects` unless `--root` or `ARRAS_PROJECTS` says otherwise), and opens each model in the editor of the modules it uses: a model that loads `module pypower;` opens in Arras PyPower, the editor of the `arras-pypower` distribution. Models whose modules provide no editor open in a text editor that checks them with `arras.model`.
+
+```bash
+arras --edit                 # the projects page, at http://localhost:8070/
+arras --edit -P ieee13       # open project ieee13
+arras --edit case14.glm      # the module editor of one file, without the projects page
+```
+
+A module distribution provides an editor for its module with an `arras.editors` entry point named for the module, whose value is an `arras.editor.Editor`. The editor is a local web server for one file, started with the command `Editor.command()` returns:
+
+```toml
+[project.entry-points."arras.editors"]
+pypower = "pypower.editor:EDITOR"
+```
+
+See the [`arras.editor` documentation](https://arras-energy.github.io/arras/arras/editor.html) for the options, the editor API, and what is not promised. The page is modeled on the front tool of [eudoxys/pptools](https://github.com/eudoxys/pptools).
+
 ## Testing
 
 ```bash

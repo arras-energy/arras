@@ -1,4 +1,4 @@
-# arras-energy/arras — package design (draft 12)
+# arras-energy/arras — package design (draft 13)
 
 Status: decisions recorded from the code as merged through #16, 2026-11-23;
 modules and solver dispatch (`arras.module`, #22) added 2026-11-23;
@@ -23,7 +23,8 @@ the `residential` module moved to `arras-energy/arras-residential` (decisions 1.
 the `commercial` module moved to `arras-energy/arras-commercial` (decisions 1.14, 1.16, 1.17, 1.18, group 14, #99), 2026-11-28 (draft 9);
 the `generators` module moved to `arras-energy/arras-generators` (decisions 1.14, 1.17, 1.18, group 13, #101), 2026-11-28 (draft 10);
 the `powerflow` module moved to `arras-energy/arras-powerflow`, so no module package is installed with `arras` (decisions 1.14, 1.16 to 1.19, group 12, #103), 2026-11-28 (draft 11);
-the GLM macros of gridlabd's loader (decisions 2.15, 6.11, 6.18, #107), 2026-11-28 (draft 12)
+the GLM macros of gridlabd's loader (decisions 2.15, 6.11, 6.18, #107), 2026-11-28 (draft 12);
+the model editor, `arras --edit`, and the module editor API (`arras.editor`, decision 2.1 and group 16, #112), 2026-11-30 (draft 13)
 
 ## Purpose
 
@@ -54,7 +55,11 @@ GridLAB-D. It provides:
   [arras-energy/arras-commercial](https://github.com/arras-energy/arras-commercial)
   (group 14), and `residential` in
   [arras-energy/arras-residential](https://github.com/arras-energy/arras-residential)
-  (group 15).
+  (group 15); and
+- the model editor (`arras --edit`, `arras.editor`, group 16): a local
+  browser page that manages projects of model files and opens each model
+  in the editor that the distributions of its modules provide, through a
+  standard API (`arras.editor.Editor`, the `arras.editors` entry points).
 
 The Python model reads, checks, edits, and writes what gridlabd reads and
 writes, without running `gridlabd`. Users get the same values, text, and
@@ -121,7 +126,7 @@ PRs can cite "decision 4.3".
 
 | # | Decision |
 |---|---|
-| 2.1 | The `arras` command (`arras.main:main`) passes its arguments to `arras.runner.Runner`, prints the runner's output and error lines through the progress callback as they arrive, and returns the runner's exit code. `Runner` processes the arguments in order: model files, `-D`, `-o`, `-c`, `-C`, `-I`, `-q`, `-v`, `-w`, `--debug`; any other option fails with `ARGERR`. The package docstring lists only these options. (Edited 2026-11-24, #45: the command no longer runs `gridlabd.bin`.) |
+| 2.1 | The `arras` command (`arras.main:main`) passes its arguments to `arras.runner.Runner`, prints the runner's output and error lines through the progress callback as they arrive, and returns the runner's exit code. `Runner` processes the arguments in order: model files, `-D`, `-o`, `-c`, `-C`, `-I`, `-q`, `-v`, `-w`, `--debug`; any other option fails with `ARGERR`. The package docstring lists only these options. `--edit` anywhere in the arguments runs the model editor instead (`arras.editor.cli.main()` with the other arguments, 16.1), and `Runner` never sees it. (Edited 2026-11-24, #45: the command no longer runs `gridlabd.bin`; 2026-11-30, #112: `--edit`.) |
 | 2.2 | `Runner` does not set environment variables or run an executable; the `exe` and `subprocess.run` keyword arguments are removed (#45). `Runner.GRIDLABD_PATH` is removed: folder globals come from `arras.folders` (1.12, 3.6). (Edited 2026-11-24.) |
 | 2.3 | Exit codes in `arras.exitcodes` use gridlabd's values. An exception caught by `main()` returns `EXCEPTION` (255). |
 | 2.4 | An exception caught by `main()` prints one line, `EXCEPTION [arras/FILE@LINE]: MESSAGE`, to stderr. `arras.exceptions.DEBUG` re-raises instead, and `TRACE` adds a traceback. |
@@ -400,6 +405,27 @@ The `residential` package and its decisions moved to its own distribution (1.14,
 | 15.13 | Moved to [arras-energy/arras-residential](https://github.com/arras-energy/arras-residential) `DESIGN.md`, decision 15.13 there (2026-11-28, 1.14). |
 | 15.14 | Moved to [arras-energy/arras-residential](https://github.com/arras-energy/arras-residential) `DESIGN.md`, decision 15.14 there (2026-11-28, 1.14). |
 
+### 16. Model editor (`arras.editor`, `arras --edit`; #112)
+
+The editor is modeled on the front tool of
+[eudoxys/pptools](https://github.com/eudoxys/pptools) (`pptools serve`,
+its decisions 3 to 10), with `pptools` rebranded as Arras Energy, and its
+model tool (`ppmodel`) replaced by the module editors of 16.6.
+
+| # | Decision |
+|---|---|
+| 16.1 | `arras --edit [FILE] [OPTIONS]` runs `arras.editor.cli.main()` with the arguments other than `--edit` (2.1). Without `FILE` it opens the projects page on the Arras Energy server at `--host` and `--port` (default `127.0.0.1:8070`, chosen apart from pptools' 8040 and ppedit's 8050), starting the server only if no Arras Energy server answers there (`GET /api/meta` with `application` `arras`), and opens it in a browser unless `--no-browser`. With `FILE` it runs the module editor of that file in the foreground (default port 8050) until it stops; `--editor MODULE` chooses among several. (2026-11-30, #112) |
+| 16.2 | A project is a folder `ROOT/NAME/` holding `arras-project.json` (`application` `arras`, `version`, `name`, `description`, `created`, `modified`, UTC ISO 8601) and the subfolders `models/`, `data/`, `runs/`, `outputs/`. `ROOT` is `~/arras-projects` unless `--root` or `ARRAS_PROJECTS` says otherwise; it is not `~/arras`, where users keep clones of this repository. Folders without `arras-project.json` are ignored and never changed. Names match `[A-Za-z0-9][A-Za-z0-9_.-]{0,63}`, and the server reads and writes only files directly inside the four subfolders (`Project.resolve()`). (2026-11-30, #112) |
+| 16.3 | Files in the project folders are the only state: no database, and every route that changes a project returns the whole project, which the page re-renders from. Deleting files and projects is permanent. (2026-11-30, #112) |
+| 16.4 | The page is a local Flask server with plain HTML, CSS, and JavaScript (no build step, no JavaScript dependencies), pptools' palette, and pptools' guard: loopback `Host` only unless `--host` is not a loopback interface, and every `POST` carries `X-Arras: 1` and a JSON body (uploads: multipart). Flask is a dependency of `arras` for it, imported only by `arras --edit`. (2026-11-30, #112) |
+| 16.5 | `arras.editor.servers.TOOLS` lists the tools in workflow order: `model` (available, `models/`), `data` (`data/`), `run` (`runs/`), and `output` (`outputs/`); the last three are placeholder pages (`arras/editor/_stub.py`) until their design is agreed. (2026-11-30, #112) |
+| 16.6 | A module distribution provides its module's editor with an `arras.editors` entry point named for the module, whose value is an `arras.editor.Editor` (instance, subclass, or function returning one) with `module`, `title`, `formats`, and `command(path, host, port, token)`, and optionally `opens(path)`, `url()`, `templates()`, `new_formats`, and `new_model(path, template)`. The editor is a separate process, a local web server for one file that listens where it is told, refuses requests without its token, saves only to its file, opens no browser, and stops on `SIGTERM`. Importing the entry point must not import the editor's server, because `editors()` loads every editor to list them. Entry points that cannot be loaded are listed as warnings and left out. (2026-11-30, #112) |
+| 16.7 | The editors of a `glm` model, or of a gridlabd `json` model (one with a `modules` section), are those of the modules it uses, in the order the file names them, that list its format, less those whose `opens()` refuses the file (`editors_for()`); `model_modules()` reads `module NAME` statements and `object NAME.CLASS` blocks of the file itself (not of `#include` files) or the `modules` section of gridlabd JSON, without running the model. Other files (e.g. a PYPOWER `.py` or `.json` case, or a PSS/E `.raw` file) open in every editor that lists their format and whose `opens()` accepts them. The text editor is offered after the module editors for text files (`TEXT_FORMATS`). (2026-11-30, #112) |
+| 16.8 | The page server starts one editor process per open model file and module (`EditorServers`) on a free loopback port, with a new random token, the model's folder as working folder, and its output in a log file in the system temporary folder; it reuses the running one, stops a model's editors when the file is renamed or deleted or its project is deleted, and stops them all when it exits. (2026-11-30, #112) |
+| 16.9 | A model that uses a module whose distribution is not installed lists the module as missing, and the page offers to install it with `Model.module_installer` (6.17), only when the user asks; when installs are off the offer is not shown. (2026-11-30, #112) |
+| 16.10 | The text editor's check reads the model with `arras.model.Model` and `Model.check()` in a separate process (`python -m arras.editor._check FILE`, 120 s limit), so the model's classes stay out of the server and a model that hangs can be stopped; it runs the model's macros, as `arras` does, and turns module installs off when the server has them off. (2026-11-30, #112) |
+| 16.11 | The first module editor is Arras PyPower, the `pypower` module's, which `arras-pypower` imports from [eudoxys/ppedit](https://github.com/eudoxys/ppedit) (arras-energy/arras-pypower#2); it needs the DC line modules of `arras._pypower` (1.19, #113). (2026-11-30, #112) |
+
 ## Module layout
 
 ```
@@ -420,6 +446,15 @@ src/arras/
   _core.py         CoreError, Prop, cprintf(), mktime(), localtime(), ...: gridlabd core behavior shared by module packages (1.16)
   _values.py       get_double(), set_complex(), text_to_double(), fmt(), fdiv(), ...: property value helpers shared by module packages (1.18)
   _pypower/        PYPOWER 5.1.16 (vendored, BSD license; README lists the changes), used by powerflow (arras-powerflow) and pypower (arras-pypower) (1.19)
+  editor/          the model editor (group 16)
+    __init__.py    package docs (arras --edit); Editor, EditorError, editors(), get_editor(), model_modules(), editors_for()
+    cli.py         main(argv), serve(root, host, port, project, browser), edit_file(path, module, ...): arras --edit
+    project.py     Workspace(root), Project(path), ProjectError, FOLDERS: project folders (16.2)
+    servers.py     TOOLS, EditorServers(host): editor processes (16.8)
+    server.py      create_app(root, allow_remote, shutdown, servers): page server and API
+    _stub.py       placeholder pages of the planned tools (16.5)
+    _check.py      python -m arras.editor._check FILE: the text editor's check (16.10)
+    static/        index.html, app.js, style.css (projects page); text.html, text.js (text editor)
   _test/           pytest tests, one test_<module>.py per module
     data/          gridlabd-written test inputs (case14.json)
 
@@ -444,6 +479,8 @@ is created; since 1.12 `globals` no longer imports `runner`):
 ```mermaid
 flowchart LR
   main --> runner
+  main --> editor
+  editor --> model
   main --> exceptions
   main --> exitcodes
   globals --> folders
@@ -498,6 +535,7 @@ reached the same way, after `install_module()` installs them (6.17).
 | `Module` | `Module(name, major=0, minor=0, **solvers)`, `Module.load(name)` | module registry entry, its solvers; its classes through `Class.registry` |
 | `Runner` | `Runner(*args, model=None, background=False, progress=None)` | the model run, exit code, output and error lines, clock, step count |
 | module package | `load(model)` (`arras.modules` entry point) | registers the module, its classes and event handlers, and its globals (1.13) |
+| module editor | `Editor` subclass (`arras.editors` entry point) | `module`, `title`, `formats`; `command(path, host, port, token)` starts its server (16.6) |
 
 A `Model` composes the others: it owns one `Globals`, registers its classes
 in the shared `Class.registry`, and checks units with the shared
@@ -539,7 +577,7 @@ Each module is checked against these gridlabd files (`master` 076e78a):
 
 | need | status |
 |---|---|
-| third-party packages | numpy and scipy, for the vendored PYPOWER `arras._pypower` (1.19), which `powerflow` (`arras-powerflow`, 12.3) and `pypower` (`arras-pypower`) use; the rest of `arras` uses the standard library only |
+| third-party packages | numpy and scipy, for the vendored PYPOWER `arras._pypower` (1.19), which `powerflow` (`arras-powerflow`, 12.3) and `pypower` (`arras-pypower`) use; Flask, for the page server of `arras --edit` (16.4); the rest of `arras` uses the standard library only |
 | `gridlabd` install | not needed (since #45); only gridlabd-written JSON for module classes |
 | `arras-assert` | the `assert` module (group 8), [arras-energy/arras-assert](https://github.com/arras-energy/arras-assert); installed on demand (6.17); not a test dependency since `generators` moved (#101): no `arras` test loads it |
 | `arras-climate` | the `climate` module (group 9), [arras-energy/arras-climate](https://github.com/arras-energy/arras-climate); installed on demand (6.17); imported by `generators`, `commercial`, and `residential` (in `arras-generators`, `arras-commercial`, and `arras-residential`) only for models with climate objects (1.17); a test dependency of the module distributions (their CI installs it with `--no-deps`), not of `arras` since `powerflow` moved (#103) |
@@ -550,6 +588,7 @@ Each module is checked against these gridlabd files (`master` 076e78a):
 | `arras-commercial` | the `commercial` module (group 14), [arras-energy/arras-commercial](https://github.com/arras-energy/arras-commercial); installed on demand (6.17); no `arras` test loads it; imports `arras._core` (1.16), `arras._values` (1.18), and `powerflow._common.isa()` (`arras-powerflow`) |
 | `arras-residential` | the `residential` module (group 15), [arras-energy/arras-residential](https://github.com/arras-energy/arras-residential); installed on demand (6.17); no `arras` test loads it; imports `arras._core` (1.16) and `arras._values` (1.18) |
 | `git` and `pip` | needed only to install a module's distribution on demand (6.17) |
+| module editors | `arras-pypower` provides the `pypower` editor (Arras PyPower, 16.11, arras-energy/arras-pypower#2); no other module distribution has one yet |
 
 ## Known issues to handle
 
@@ -656,3 +695,12 @@ Each module is checked against these gridlabd files (`master` 076e78a):
     `DESIGN.md` with group 13 (2026-11-28, #101).
 14. Moved to [arras-energy/arras-commercial](https://github.com/arras-energy/arras-commercial)
     `DESIGN.md` with group 14 (2026-11-28, #99).
+15. Should the run tool (16.5) run `arras.runner.Runner` in the page
+    server's process (`background=True`, 2.9) or in a separate process per
+    run, as the module editors are (16.8)? A process keeps one model's
+    classes out of another's (`Class.registry` is shared by a process,
+    4.2) and can be stopped when a handler hangs.
+16. Should a module editor be able to say which other modules' objects it
+    keeps when it saves a model that uses several modules (16.7)? Arras
+    PyPower keeps only the `pypower` tables of a GLM file and refuses to
+    save over a file with other objects unless forced.
