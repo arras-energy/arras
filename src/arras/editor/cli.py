@@ -31,8 +31,9 @@ import subprocess
 import webbrowser
 import urllib.parse
 import urllib.request
+import importlib.metadata
 
-from arras.editor import EditorError, editors, editors_for, model_modules
+from arras.editor import Editor, EditorError, editors, editors_for, model_modules
 
 _logger = logging.getLogger(__file__)
 
@@ -130,6 +131,42 @@ def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|Non
     print("")
     return 0
 
+def without_editor(modules:list[str]|None, available:dict[str, Editor]) -> str|None:
+    """How to get an editor for modules whose installed distribution has none
+
+    Arguments
+    ---------
+    - `modules`: the modules a model uses (`None`: every installed module,
+      for a new model)
+    - `available`: the installed editors (`editors()`)
+
+    Returns
+    -------
+    - `str|None`: the distributions (name and version) that provide some
+      of `modules` but no editor, and the `pip` command that upgrades them
+      from their repositories (`arras.model.MODULE_REPOSITORY`), or `None`
+      when there are none
+    """
+    # pylint: disable=import-outside-toplevel
+    from arras.model import MODULE_ENTRY_POINTS, MODULE_REPOSITORY
+    entries = importlib.metadata.entry_points(group=MODULE_ENTRY_POINTS)
+    found = {}
+    for entry in sorted(entries, key=lambda x: x.name):
+        if entry.name in available or (modules is not None and entry.name not in modules):
+            continue
+        dist = getattr(entry, "dist", None)
+        name = dist.name if dist else f"arras-{entry.name}"
+        found.setdefault(name, (entry.name, dist.version if dist else None))
+    if not found:
+        return None
+    repository = os.environ.get("ARRAS_MODULE_REPOSITORY", MODULE_REPOSITORY)
+    listed = ", ".join(f"{name} {version} (module {module})" if version else f"{name} (module {module})"
+        for name, (module, version) in found.items())
+    command = " ".join(f'"{name} @ git+{repository.replace("{name}", module)}"'
+        for name, (module, _) in found.items())
+    return (f"the installed {listed} provide{'s' if len(found) == 1 else ''} no editor; "
+        f"a newer version may: python -m pip install --upgrade --force-reinstall --no-deps {command}")
+
 def edit_file(path:str, module:str|None=None, host:str="127.0.0.1", port:int=DEFAULT_EDITOR_PORT,
         browser:bool=True) -> int:
     """Run the module editor of model file `path` until it stops
@@ -147,9 +184,17 @@ def edit_file(path:str, module:str|None=None, host:str="127.0.0.1", port:int=DEF
 
     Exceptions
     ----------
-    - `EditorError`: no editor, or more than one and no `module`, opens the file
+    - `EditorError`: the file and its folder do not exist; or no editor, or
+      more than one and no `module`, opens the file (when the file's
+      modules, or for a new file any installed module, come from a
+      distribution without an editor, the message names it and gives the
+      command that upgrades it, `without_editor()`)
     """
+    # pylint: disable=too-many-locals
     path = os.path.abspath(path)
+    folder = os.path.dirname(path)
+    if not os.path.exists(path) and not os.path.isdir(folder):
+        raise EditorError(f"'{path}' not found: folder '{folder}' does not exist")
     available = editors()
     if os.path.exists(path):
         choices = {x.module: x for x in editors_for(path, available=available)}
@@ -167,9 +212,10 @@ def edit_file(path:str, module:str|None=None, host:str="127.0.0.1", port:int=DEF
         raise EditorError(f"more than one editor opens '{path}': use --editor with one of {', '.join(choices)}")
     else:
         used = model_modules(path) if os.path.exists(path) else []
+        hint = without_editor(used if os.path.exists(path) else None, available)
         raise EditorError(f"no installed module editor opens '{path}'"
             + (f" (it uses {', '.join(used)})" if used else "")
-            + "; use arras --edit without FILE to edit it as text")
+            + (f"; {hint}; or" if hint else ";") + " use arras --edit without FILE to edit it as text")
     token = secrets.token_urlsafe(16)
     cmd = [str(x) for x in editor.command(path, host, port, token)]
     url = editor.url("localhost" if host in ("127.0.0.1", "0.0.0.0") else host, port, token)

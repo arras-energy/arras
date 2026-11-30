@@ -23,7 +23,9 @@ Options
 -------
 
   - `FILE`: model file to open in its module editor (a missing file is
-    created by the editor when it saves)
+    created by the editor when it saves; its folder must exist). When no
+    editor opens it because the distributions of its modules have none,
+    the error names them and gives the command that upgrades them
 
   - `-P|--project PROJECT`: project to open on the projects page (must exist)
 
