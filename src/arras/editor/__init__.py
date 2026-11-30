@@ -98,6 +98,16 @@ started with the command `Editor.command()` returns. It must
 
   4. not open a browser, and stop when it receives `SIGTERM`.
 
+A module editor edits the objects of some classes of its module, not the
+whole model. When it saves a model file that holds other objects (of its
+module's other classes or of other modules), it keeps them by default: it
+lists the classes it writes in `Editor.owns` and calls `save_model()` with
+the GLM text of its own objects. `save_model()` reads the original model
+with `arras.model.Model`, so that every module writes its own objects
+through its classes, replaces the objects of the owned classes with those
+of the text, keeps the references other objects make to them by name, and
+writes the file with `Model.write()`.
+
 Importing the entry point's module must be fast and must not import the
 editor's server: `editors()` loads every editor entry point to list the
 editors. An editor that cannot read every file of a format it lists
@@ -112,6 +122,7 @@ implements `opens()`; an editor that can create new models implements
 | `get_editor(module)` | the editor of one module, or `None` |
 | `model_modules(path)` | the modules a model file uses |
 | `editors_for(path)` | the editors that can open a model file |
+| `save_model(path, text, owns)` | write a model, keeping the objects of other modules (16.13) |
 | `EditorError` | the exception of this package |
 
 Examples
@@ -158,6 +169,12 @@ What is not promised
     names of the file itself; modules that only `#include` files load are
     not found.
 
+  - `save_model()` rewrites the file as `arras.model` writes it: comments,
+    macros, `#include` files, and the layout are not kept (the included
+    objects are written into the file), and the modules' globals are
+    written with their values. Editors should ask before saving over a
+    file with macros.
+
   - The text editor's check reads the model with `arras.model.Model` in a
     separate process, which runs the model's macros (`#exec`, `#system`,
     `#include (COMMAND)`, ...) as `arras` does; check only models you
@@ -183,7 +200,7 @@ import re
 import json
 import logging
 import importlib.metadata
-from typing import Any
+from typing import Any, Iterable
 
 from arras.exceptions import ArrasException
 
@@ -214,6 +231,11 @@ class Editor:
     `glm` and `json` models open in the editors of the modules they use;
     other formats (e.g. a PYPOWER `py` case) open in every editor that
     lists them."""
+
+    owns:tuple[str, ...] = ()
+    """Classes whose objects the editor writes, as `MODULE.CLASS`, or `CLASS`
+    for the runtime classes its GLM declares; `save_model()` replaces the
+    objects of these classes and keeps the others"""
 
     new_formats:tuple[str, ...] = ()
     """File extensions `new_model()` creates (none by default)"""
@@ -374,5 +396,74 @@ def editors_for(path:str, modules:list[str]|None=None, available:dict[str, Edito
         chosen = [x for x in available.values() if ext in x.formats]
     return [x for x in chosen if x.opens(path)]
 
+SAVE_TIMEOUT = 300
+"""Seconds `save_model()` may take"""
+
+def save_model(path:str, text:str, owns:Iterable[str], source:str|None=None) -> list[str]:
+    """Write a model file, replacing the objects of some classes and keeping the rest
+
+    The original model (`source`) is read with `arras.model.Model`, which
+    loads every module it uses through the module's API (6.15); the
+    objects of the classes in `owns` are deleted, `text` (GLM written by a
+    module editor) is read into the model, the references that other
+    objects made to deleted objects are restored when an object of the same
+    name is in `text`, and the model is written to `path` with
+    `Model.write()` (`.glm` or `.json`). Without a source model, `text` is
+    written as it is. The work runs in a separate process
+    (`python -m arras.editor._save`), as the text editor's check does
+    (16.10), so the model's classes stay out of the editor's process.
+
+    Arguments
+    ---------
+    - `path`: file to write (`.glm` or `.json`)
+    - `text`: GLM text of the objects the editor writes (with its `module`
+      statement and runtime classes)
+    - `owns`: the classes whose objects `text` replaces (`Editor.owns`)
+    - `source`: model whose other objects are kept (default: `path`, if it
+      exists and is a `.glm` or `.json` file)
+
+    Returns
+    -------
+    - `list[str]`: notes on what could not be kept (e.g. a reference to an
+      object that `text` no longer has)
+
+    Exceptions
+    ----------
+    - `EditorError`: the source model cannot be read, `text` cannot be
+      read into it, or the file cannot be written
+    """
+    # pylint: disable=import-outside-toplevel
+    import sys
+    import subprocess
+    if source is None and os.path.exists(path):
+        source = path
+    if source is None or os.path.splitext(source)[1].lower() not in (".glm", ".json"):
+        try:
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(text)
+        except OSError as err:
+            raise EditorError(f"cannot write '{path}': {err}") from err
+        return []
+    from arras.model import Model
+    env = dict(os.environ)
+    if Model.module_installer is None: # installs turned off here: also in the save
+        env["ARRAS_MODULE_INSTALL"] = "0"
+    request = json.dumps({"path": os.path.abspath(path), "text": text, "owns": list(owns),
+        "source": os.path.abspath(source)})
+    try:
+        result = subprocess.run([sys.executable, "-m", "arras.editor._save"], input=request,
+            cwd=os.path.dirname(os.path.abspath(source)), env=env, capture_output=True, text=True,
+            timeout=SAVE_TIMEOUT, check=False)
+    except subprocess.TimeoutExpired as err:
+        raise EditorError(f"saving '{path}' did not finish in {SAVE_TIMEOUT} s") from err
+    try:
+        answer = json.loads(result.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError) as err:
+        lines = result.stderr.strip().splitlines()
+        raise EditorError(f"saving '{path}' failed: {lines[-1] if lines else result.returncode}") from err
+    if answer.get("error"):
+        raise EditorError(answer["error"])
+    return answer["notes"]
+
 __all__ = ["Editor", "EditorError", "ENTRY_POINTS", "editors", "get_editor",
-    "model_modules", "editors_for", "cli", "project", "servers", "server"]
+    "model_modules", "editors_for", "save_model", "cli", "project", "servers", "server"]

@@ -419,12 +419,14 @@ model tool (`ppmodel`) replaced by the module editors of 16.6.
 | 16.3 | Files in the project folders are the only state: no database, and every route that changes a project returns the whole project, which the page re-renders from. Deleting files and projects is permanent. (2026-11-30, #112) |
 | 16.4 | The page is a local Flask server with plain HTML, CSS, and JavaScript (no build step, no JavaScript dependencies), pptools' palette, and pptools' guard: loopback `Host` only unless `--host` is not a loopback interface, and every `POST` carries `X-Arras: 1` and a JSON body (uploads: multipart). Flask is a dependency of `arras` for it, imported only by `arras --edit`. (2026-11-30, #112) |
 | 16.5 | `arras.editor.servers.TOOLS` lists the tools in workflow order: `model` (available, `models/`), `data` (`data/`), `run` (`runs/`), and `output` (`outputs/`); the last three are placeholder pages (`arras/editor/_stub.py`) until their design is agreed. (2026-11-30, #112) |
-| 16.6 | A module distribution provides its module's editor with an `arras.editors` entry point named for the module, whose value is an `arras.editor.Editor` (instance, subclass, or function returning one) with `module`, `title`, `formats`, and `command(path, host, port, token)`, and optionally `opens(path)`, `url()`, `templates()`, `new_formats`, and `new_model(path, template)`. The editor is a separate process, a local web server for one file that listens where it is told, refuses requests without its token, saves only to its file, opens no browser, and stops on `SIGTERM`. Importing the entry point must not import the editor's server, because `editors()` loads every editor to list them. Entry points that cannot be loaded are listed as warnings and left out. (2026-11-30, #112) |
+| 16.6 | A module distribution provides its module's editor with an `arras.editors` entry point named for the module, whose value is an `arras.editor.Editor` (instance, subclass, or function returning one) with `module`, `title`, `formats`, and `command(path, host, port, token)`, and optionally `owns` (16.13), `opens(path)`, `url()`, `templates()`, `new_formats`, and `new_model(path, template)`. The editor is a separate process, a local web server for one file that listens where it is told, refuses requests without its token, saves only to its file, opens no browser, and stops on `SIGTERM`. Importing the entry point must not import the editor's server, because `editors()` loads every editor to list them. Entry points that cannot be loaded are listed as warnings and left out. (2026-11-30, #112) |
 | 16.7 | The editors of a `glm` model, or of a gridlabd `json` model (one with a `modules` section), are those of the modules it uses, in the order the file names them, that list its format, less those whose `opens()` refuses the file (`editors_for()`); `model_modules()` reads `module NAME` statements and `object NAME.CLASS` blocks of the file itself (not of `#include` files) or the `modules` section of gridlabd JSON, without running the model. Other files (e.g. a PYPOWER `.py` or `.json` case, or a PSS/E `.raw` file) open in every editor that lists their format and whose `opens()` accepts them. The text editor is offered after the module editors for text files (`TEXT_FORMATS`). (2026-11-30, #112) |
 | 16.8 | The page server starts one editor process per open model file and module (`EditorServers`) on a free loopback port, with a new random token, the model's folder as working folder, and its output in a log file in the system temporary folder; it reuses the running one, stops a model's editors when the file is renamed or deleted or its project is deleted, and stops them all when it exits. (2026-11-30, #112) |
 | 16.9 | A model that uses a module whose distribution is not installed lists the module as missing, and the page offers to install it with `Model.module_installer` (6.17), only when the user asks; when installs are off the offer is not shown. (2026-11-30, #112) |
 | 16.10 | The text editor's check reads the model with `arras.model.Model` and `Model.check()` in a separate process (`python -m arras.editor._check FILE`, 120 s limit), so the model's classes stay out of the server and a model that hangs can be stopped; it runs the model's macros, as `arras` does, and turns module installs off when the server has them off. (2026-11-30, #112) |
 | 16.11 | The first module editor is Arras PyPower, the `pypower` module's, which `arras-pypower` imports from [eudoxys/ppedit](https://github.com/eudoxys/ppedit) (arras-energy/arras-pypower#2); it needs the DC line modules of `arras._pypower` (1.19, #113). (2026-11-30, #112) |
+| 16.12 | The run tool (16.5, when it is built) runs each simulation in a separate process, never in the page server's process (unlike `Runner(background=True)`, 2.9), so that one model's classes and handlers stay apart from another's (`Class.registry` is shared by a process, 4.2) and a run whose handler hangs can be stopped. The process reports its progress to the page through `Runner`'s progress callback, called at initialization, after each time step, and at completion (the `stage` argument, #116). (2026-11-30, #112) |
+| 16.13 | A module editor keeps the other objects of a model it saves by default: the objects of its module's other classes and of other modules. It lists the classes it writes in `Editor.owns` and saves with `save_model()`, which reads the original model with `arras.model.Model`, so that each module reads and writes its own objects through its API (its classes, 6.15). It then replaces the objects of the owned classes with the editor's GLM, keeps the references other objects make to them by name, and writes the file with `Model.write()`. The merge runs in a separate process, as the check does (16.10). The written file is `arras.model`'s GLM or JSON: comments, macros, and `#include` structure are not kept. Dropping the other objects needs the user to ask. (2026-11-30, #112) |
 
 ## Module layout
 
@@ -447,13 +449,14 @@ src/arras/
   _values.py       get_double(), set_complex(), text_to_double(), fmt(), fdiv(), ...: property value helpers shared by module packages (1.18)
   _pypower/        PYPOWER 5.1.16 (vendored, BSD license; README lists the changes), used by powerflow (arras-powerflow) and pypower (arras-pypower) (1.19)
   editor/          the model editor (group 16)
-    __init__.py    package docs (arras --edit); Editor, EditorError, editors(), get_editor(), model_modules(), editors_for()
+    __init__.py    package docs (arras --edit); Editor, EditorError, editors(), get_editor(), model_modules(), editors_for(), save_model()
     cli.py         main(argv), serve(root, host, port, project, browser), edit_file(path, module, ...): arras --edit
     project.py     Workspace(root), Project(path), ProjectError, FOLDERS: project folders (16.2)
     servers.py     TOOLS, EditorServers(host): editor processes (16.8)
     server.py      create_app(root, allow_remote, shutdown, servers): page server and API
     _stub.py       placeholder pages of the planned tools (16.5)
     _check.py      python -m arras.editor._check FILE: the text editor's check (16.10)
+    _save.py       python -m arras.editor._save: save_model()'s merge (16.13)
     static/        index.html, app.js, style.css (projects page); text.html, text.js (text editor)
   _test/           pytest tests, one test_<module>.py per module
     data/          gridlabd-written test inputs (case14.json)
@@ -695,12 +698,3 @@ Each module is checked against these gridlabd files (`master` 076e78a):
     `DESIGN.md` with group 13 (2026-11-28, #101).
 14. Moved to [arras-energy/arras-commercial](https://github.com/arras-energy/arras-commercial)
     `DESIGN.md` with group 14 (2026-11-28, #99).
-15. Should the run tool (16.5) run `arras.runner.Runner` in the page
-    server's process (`background=True`, 2.9) or in a separate process per
-    run, as the module editors are (16.8)? A process keeps one model's
-    classes out of another's (`Class.registry` is shared by a process,
-    4.2) and can be stopped when a handler hangs.
-16. Should a module editor be able to say which other modules' objects it
-    keeps when it saves a model that uses several modules (16.7)? Arras
-    PyPower keeps only the `pypower` tables of a GLM file and refuses to
-    save over a file with other objects unless forced.

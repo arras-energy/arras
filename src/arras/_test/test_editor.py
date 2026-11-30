@@ -228,3 +228,47 @@ def test_cli_edit_file(monkeypatch, tmp_path, capsys):
 
 def test_running_server_none():
     assert arras.editor.cli.running_server("127.0.0.1", arras.editor.servers.free_port()) is None
+
+SOURCE = """class node { double V; }
+class meter { object node; double P; }
+object node { name "n1"; V 1.0; }
+object node { name "n2"; V 2.0; }
+object meter { name "m1"; parent "n1"; node "n2"; P 5; }
+object meter { name "m2"; parent "n2"; P 6; }
+"""
+
+def test_save_model(tmp_path):
+    """`save_model()` replaces the owned objects and keeps the others and their references"""
+    from arras.model import Model # pylint: disable=import-outside-toplevel
+    path = write(tmp_path / "m.glm", SOURCE)
+    text = 'class node { double V; }\nobject node { name "n1"; V 1.5; }\nobject node { name "n3"; V 3.0; }\n'
+    notes = arras.editor.save_model(path, text, ["node"])
+    assert notes == ["m1.node: object 'n2' was deleted, so the reference is removed",
+        "m2.parent: object 'n2' was deleted, so the reference is removed"]
+    model = Model(path)
+    assert sorted(model.objects) == ["m1", "m2", "n1", "n3"]
+    assert model.objects["n1"]["V"] == "1.5" and model.objects["m1"]["parent"] == "n1"
+    assert not model.objects["m1"].get("node") and model.objects["m2"]["P"] == "6"
+
+def test_save_model_other_source(tmp_path):
+    """The source may be another file; JSON is written by extension; no source writes the text"""
+    from arras.model import Model # pylint: disable=import-outside-toplevel
+    source = write(tmp_path / "m.glm", SOURCE)
+    text = 'class node { double V; }\nobject node { name "n1"; }\nobject node { name "n2"; }\n'
+    out = str(tmp_path / "out.json")
+    assert arras.editor.save_model(out, text, ["node"], source) == []
+    assert len(Model(out).objects) == 4 and json.load(open(out, encoding="utf-8"))["objects"]
+    new = str(tmp_path / "new.glm")
+    assert arras.editor.save_model(new, text, ["node"]) == []
+    assert open(new, encoding="utf-8").read() == text
+    assert arras.editor.save_model(new, "// edited\n", ["node"], str(tmp_path / "case.py")) == []
+
+def test_save_model_errors(tmp_path):
+    source = write(tmp_path / "bad.glm", "object nothing { }\n")
+    with pytest.raises(EditorError, match="cannot read"):
+        arras.editor.save_model(str(tmp_path / "x.glm"), "", ["node"], source)
+    source = write(tmp_path / "m.glm", SOURCE)
+    with pytest.raises(EditorError, match="cannot merge"):
+        arras.editor.save_model(source, "object nothing { }\n", ["node"])
+    with pytest.raises(EditorError, match="cannot write"):
+        arras.editor.save_model(str(tmp_path / "none" / "x.glm"), "x", ["node"])

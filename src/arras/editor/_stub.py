@@ -89,7 +89,7 @@ PLANNED = {
         ],
     "run": [
         "Simulation setups: model, globals (-D), clock, and output files",
-        "Runs with arras.runner.Runner in the background, with progress and stop",
+        "Each run in a separate process, with progress at initialization, each time step, and completion, and stop",
         "One folder per run in outputs/, with the command line to repeat it",
         ],
     "output": [

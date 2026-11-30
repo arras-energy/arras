@@ -338,7 +338,10 @@ one named for another module); `editors_for()`; project folders and
 names; `EditorServers` starting, reusing, and stopping editor processes
 (Python's `http.server` stands in for an editor) and reporting an editor
 that exits; `arras --edit` reaching `arras.editor.cli.main()`; and the
-errors and the `FILE` run of `arras --edit`.
+errors and the `FILE` run of `arras --edit`; and `save_model()` (16.13)
+replacing the owned objects of a model, keeping the others, restoring and
+reporting references to replaced objects, writing JSON, writing the text
+when there is no source model, and its errors.
 
 test_editor_server.py
 ---------------------
