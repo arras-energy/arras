@@ -21,7 +21,7 @@ summary on its page and uploads `coverage.xml` and `htmlcov/` as the
 `.github/workflows/deploy-pages.yml` publishes that report at
 https://arras-energy.github.io/arras/coverage/, where `badge.json` feeds the
 README badge. The tests use no
-network and no credentials, and finish in about a second. The repository's
+network and no credentials, and finish in a few seconds (the editor tests start a few short-lived processes). The repository's
 `conftest.py` sets `arras.model.Model.module_installer` to `None` in every
 test, so loading a module that no installed package provides installs
 nothing (`test_module_install.py` tests the installer with stand-ins for
@@ -324,6 +324,41 @@ Run it alone with:
 
 	pytest src/arras/_test/test_values.py
 
+test_editor.py
+--------------
+
+Fast tests of `arras.editor` (`arras --edit`, decision group 16): the
+docstring examples of `arras.editor`, `arras.editor.project`, and
+`arras.editor.servers`; `model_modules()` on GLM (comments, quoted text,
+statements on one line, `object MODULE.CLASS`), gridlabd JSON, and other
+files; the `Editor` base class; loading `arras.editors` entry points
+(stand-ins replace `importlib.metadata.entry_points`: an instance, a
+class, a function, one that fails to load, one that is not an `Editor`,
+one named for another module); `editors_for()`; project folders and
+names; `EditorServers` starting, reusing, and stopping editor processes
+(Python's `http.server` stands in for an editor) and reporting an editor
+that exits; `arras --edit` reaching `arras.editor.cli.main()`; and the
+errors and the `FILE` run of `arras --edit`; and `save_model()` (16.13)
+replacing the owned objects of a model, keeping the others, restoring and
+reporting references to replaced objects, writing JSON, writing the text
+when there is no source model, and its errors.
+
+test_editor_server.py
+---------------------
+
+Fast tests of the page server `arras.editor.server` with Flask's test
+client and a stand-in module editor: `/api/meta`, the pages and the
+planned tools' pages, the `X-Arras` and loopback guards, projects, uploads,
+renames, deletes and downloads, the `modules`, `editors`, and `missing`
+lists of model files, new models (empty GLM and from an editor template),
+the text editor's read, save, and check (`arras.editor._check` in a
+separate process), module installs through `Model.module_installer`,
+opening, listing, and stopping editor servers, and `/api/exit`.
+
+Run them alone with:
+
+	pytest src/arras/_test/test_editor.py src/arras/_test/test_editor_server.py
+  
 test_pypower_dcline.py
 ----------------------
 

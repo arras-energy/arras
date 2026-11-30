@@ -10,6 +10,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 arras = ["unitfile.txt"]
+"arras.editor" = ["static/*.html", "static/*.css", "static/*.js"]
 "arras._pypower" = ["LICENSE", "README.md"]
 
 [project]
@@ -41,6 +42,9 @@ Issues = "https://github.com/arras-energy/gridlabd/issues"
 
 [project.scripts]
 arras = "arras.main:main"
+
+# module distributions provide model editors as "arras.editors" entry points named for
+# the module (see arras.editor.ENTRY_POINTS); arras-pypower provides the pypower editor
 
 # gridlabd modules implemented in Python register as "arras.modules" entry points
 # (see arras.model.MODULE_ENTRY_POINTS); none is in this distribution: the modules are in
