@@ -197,10 +197,17 @@ The callback takes any of these optional arguments:
 - `stdout`: the output lines added since the previous call (`list[str]`)
 - `stderr`: the error, warning, and message lines added since the previous
   call (`list[str]`)
+- `stage`: `"init"` for the call when the objects and modules are
+  initialized, `"step"` after each committed time step, `"done"` when the
+  run ends (`str`)
 
 It is called with only the arguments that its signature names (all of them
-when it takes `**kwargs`), after each committed time step and once when the
-run ends, including a run that ends before its time series starts. A
+when it takes `**kwargs`): once when initialization finishes, before the
+first time step (`init`, with `timestamp` `None` and `percent` 0, or
+`None` while `stoptime` is `NEVER`), after each committed
+time step (`step`), and once when the run ends (`done`), including a run
+that ends before its time series starts (which has no `init` call when
+initialization fails). A
 callback that returns `False` stops the run, as `stop()` does. A callback
 that raises stops the run with `RUNERR`.
 
@@ -240,16 +247,21 @@ functions in an importable module.
     '2020-01-01 02:00:00 UTC'
 
 The same model run in the background with a progress callback, which is
-called after each of the three time steps and once more at the end:
+called when initialization finishes, after each of the three time steps,
+and once more at the end:
 
     >>> steps = []
-    >>> def progress(timestamp, percent):
-    ...     steps.append((timestamp, percent))
+    >>> def progress(stage, timestamp, percent):
+    ...     steps.append((stage, timestamp, percent))
     >>> r = Runner(model=m, background=True, progress=progress)
     >>> r.wait()
     0
-    >>> steps
-    [(1577836800, 0.0), (1577840400, 50.0), (1577844000, 100.0), (1577844000, 100.0)]
+    >>> print(*steps, sep="\\n")
+    ('init', None, 0.0)
+    ('step', 1577836800, 0.0)
+    ('step', 1577840400, 50.0)
+    ('step', 1577844000, 100.0)
+    ('done', 1577844000, 100.0)
     >>> del sys.modules["example"]
     >>> Class.reset()
 
@@ -355,7 +367,7 @@ PASSES = (("presync", True), ("sync", False), ("postsync", True))
 (gridlabd `GldExec::passtype[]`: `PC_PRETOPDOWN`, `PC_BOTTOMUP`,
 `PC_POSTTOPDOWN`)"""
 
-PROGRESS_ARGUMENTS = ("timestamp", "percent", "stdout", "stderr")
+PROGRESS_ARGUMENTS = ("timestamp", "percent", "stdout", "stderr", "stage")
 """Arguments that the progress callback may take"""
 
 INIT_DEFER = 2
@@ -563,8 +575,10 @@ class Runner: # pylint: disable=too-many-instance-attributes
     def _flag(self, name:str) -> bool:
         return bool(self.model.globals.getvalue(name))
 
-    def _report(self, final:bool=False) -> None:
-        """Call the progress callback with the lines added since the last call"""
+    def _report(self, stage:str="step") -> None:
+        """Call the progress callback with the lines added since the last call
+        (`stage` is `init`, `step`, or `done`)"""
+        final = stage == "done"
         if self._progress is None:
             return
         out = self.stdout[self._sent[0]:]
@@ -575,6 +589,7 @@ class Runner: # pylint: disable=too-many-instance-attributes
             "percent": 100.0 if final and self.returncode == exitcodes.SUCCESS else self._percent,
             "stdout": out,
             "stderr": err,
+            "stage": stage,
         }
         try:
             result = self._progress(**{name: values[name] for name in self._progress_args})
@@ -607,7 +622,7 @@ class Runner: # pylint: disable=too-many-instance-attributes
         code = self._on_exit(code)
         self.returncode = code
         try:
-            self._report(final=True)
+            self._report("done")
         finally:
             self._done.set()
 
@@ -743,6 +758,8 @@ class Runner: # pylint: disable=too-many-instance-attributes
         self._initialize(names)
         if not self._dispatch(exitcodes.INIERR, "on_init", Module.initall):
             raise _Failure(exitcodes.INIERR, "module initialization failed")
+        self._percent = None if stop == TS_NEVER else 0.0
+        self._report("init")
         if any(module.has_solver("deltamode_desired") for module in Module.registry):
             self.warning("deltamode is not supported; deltamode solvers are not called")
         if initialize_only:

@@ -295,7 +295,7 @@ def test_stoptime_never():
     runner = Runner(model=model, progress=lambda timestamp, percent: calls.append((timestamp, percent)))
     assert runner.returncode == exitcodes.SUCCESS
     assert [t for _, _, t in LOG] == [START, START+H, START+2*H]
-    assert calls == [(START, None), (START+H, None), (START+2*H, None), (START+2*H, 100.0)]
+    assert calls == [(None, None), (START, None), (START+H, None), (START+2*H, None), (START+2*H, 100.0)]
 
 def test_stoptime_zero_and_order():
     model = make('object thing { name "a"; on_sync "python:test_runner.three_steps"; }')
@@ -466,7 +466,7 @@ def test_command_line_errors(args, code, message):
     runner = Runner(*args, progress=lambda **kw: calls.append(kw))
     assert runner.returncode == code
     assert message in runner.stderr[-1]
-    assert calls == [{"timestamp": None, "percent": None, "stdout": [], "stderr": runner.stderr}]
+    assert calls == [{"timestamp": None, "percent": None, "stdout": [], "stderr": runner.stderr, "stage": "done"}]
 
 def test_check_compile_initialize(glm, tmp_path):
     model = make('object thing { name "a"; on_init "python:test_runner.log_init"; on_sync "python:test_runner.hourly"; }')
@@ -542,19 +542,19 @@ def test_progress_arguments():
     def progress(stdout, stderr, extra=None):
         calls.append((stdout, stderr))
     assert Runner("-v", model=model, progress=progress).returncode == exitcodes.SUCCESS
-    assert [out for out, _ in calls] == [[f"step {START}"], [f"step {START+H}"], []]
+    assert [out for out, _ in calls] == [[], [f"step {START}"], [f"step {START+H}"], []]
     assert calls[-1][1] == ["VERBOSE [2020-01-01 01:00:00 UTC]: simulation ended after 2 time step(s)"]
-    assert calls[0][1] == ["VERBOSE [INIT]: simulation started"]
+    assert calls[0][1] == [] and calls[1][1] == ["VERBOSE [INIT]: simulation started"]
     calls.clear()
     Runner(model=model, progress=lambda *args, **kwargs: calls.append(sorted(kwargs)))
-    assert calls[0] == ["percent", "stderr", "stdout", "timestamp"]
+    assert calls[0] == ["percent", "stage", "stderr", "stdout", "timestamp"]
     calls.clear()
     Runner(model=model, progress=lambda: calls.append("called"))
-    assert calls == ["called"] * 3
+    assert calls == ["called"] * 4
 
 def test_progress_stop():
     model = make('object thing { name "a"; on_sync "python:test_runner.hourly"; on_finalize "python:test_runner.log_finalize"; }')
-    runner = Runner(model=model, progress=lambda timestamp: timestamp < START + H)
+    runner = Runner(model=model, progress=lambda timestamp: timestamp is None or timestamp < START + H)
     assert runner.returncode == exitcodes.RUNERR
     assert runner.stopped
     assert runner.steps == 2
@@ -587,7 +587,7 @@ def test_background():
     GATE.set()
     assert runner.wait(5) == exitcodes.SUCCESS
     assert not runner.running
-    assert calls == [(START, 0.0), (START+H, 33.333333), (START+2*H, 66.666667), (START+3*H, 100.0), (START+3*H, 100.0)]
+    assert calls == [(None, 0.0), (START, 0.0), (START+H, 33.333333), (START+2*H, 66.666667), (START+3*H, 100.0), (START+3*H, 100.0)]
     assert Runner.current() is None
 
 def test_background_stop():
@@ -818,3 +818,19 @@ def test_setexitcode(monkeypatch):
     monkeypatch.setitem(sys.modules, "exitcode_test", types.SimpleNamespace(init=init))
     runner = Runner(model=make('object thing { on_init "python:exitcode_test.init"; }'))
     assert runner.returncode == exitcodes.INIERR
+
+def test_progress_stages():
+    """The callback is called at initialization, after each time step, and at the end (#116)"""
+    model = make('object thing { name "a"; on_sync "python:test_runner.hourly"; }', stop="2020-01-01 01:00:00 UTC")
+    calls = []
+    assert Runner(model=model, progress=lambda stage, timestamp: calls.append((stage, timestamp))).returncode == exitcodes.SUCCESS
+    assert calls == [("init", None), ("step", START), ("step", START+H), ("done", START+H)]
+    calls.clear()
+    model = make('object thing { name "a"; on_sync "python:test_runner.hourly"; }')
+    runner = Runner(model=model, progress=lambda stage: calls.append(stage) and False or stage != "init")
+    assert runner.stopped and runner.returncode == exitcodes.RUNERR and runner.steps == 0
+    assert calls == ["init", "done"]
+    calls.clear()
+    assert Runner("--initialize", model=make('object thing { name "a"; }'),
+        progress=lambda stage: calls.append(stage)).returncode == exitcodes.SUCCESS
+    assert calls == ["init", "done"]

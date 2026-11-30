@@ -231,7 +231,8 @@ Fast, self-contained tests of `arras.runner` and `arras.main`:
   environment, and handler modules imported from the working folder;
 - the command line: files, `-D`, `-o`, `-c`, `-C`, `-I`, option values and
   errors, output files, and the GLM `#output` and `#on_exit` macros; `main()` printing the output as it arrives;
-- the progress callback (argument selection, stop by returning `False`,
+- the progress callback (argument selection, the `init`, `step`, and `done`
+  stages (#116), stop by returning `False`,
   callbacks that raise) and background runs with `wait()` and `stop()`;
 - module solvers in the loop: call order relative to the object handlers,
   module events that set the next time, solver failures and their exit
