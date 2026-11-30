@@ -358,3 +358,16 @@ opening, listing, and stopping editor servers, and `/api/exit`.
 Run them alone with:
 
 	pytest src/arras/_test/test_editor.py src/arras/_test/test_editor_server.py
+  
+test_pypower_dcline.py
+----------------------
+
+Fast tests of the PYPOWER DC line modules vendored in `arras._pypower`
+(#113): the `idx_dcline` column indexes, `add_userfcn()` and
+`remove_userfcn()`, and `toggle_dcline()` registering and removing its
+callbacks under numpy 2. The solved DC line values are checked by the
+editor tests of `arras-energy/arras-pypower`, which use these modules.
+
+Run it alone with:
+
+	pytest src/arras/_test/test_pypower_dcline.py

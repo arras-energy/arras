@@ -24,6 +24,14 @@ flows and the PIPS OPF on PYPOWER's `case9`, `case14`, and `case30`), and
 files, the tests (`t/`), and the continuation power flow, unit commitment,
 and other functions that `runpf()` and `runopf()` do not call.
 
+Added 2026-11-30 (arras-energy/arras#113), from the same sdist: the four
+modules of PYPOWER's DC line model, `add_userfcn.py`, `remove_userfcn.py`,
+`toggle_dcline.py`, and `idx_dcline.py`, which the model editor of
+`arras-pypower` (`pypower.editor`, from eudoxys/ppedit) uses to add DC
+lines to its power flows and OPFs (it calls
+`toggle_dcline.userfcn_dcline_formulation()` and `add_userfcn()`, not
+`toggle_dcline()`).
+
 Changes made to the PYPOWER files, and only these:
 
 1. `from pypower.X import ...` is `from arras._pypower.X import ...`
