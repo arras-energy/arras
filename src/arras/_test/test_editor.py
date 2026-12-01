@@ -215,6 +215,46 @@ def test_cli_errors(monkeypatch, tmp_path, capsys):
     assert arras.editor.cli.main(["-P", "missing", "-r", str(tmp_path / "root"), "-p", "1", "--no-browser"]) == 1
     assert "project 'missing' not found" in capsys.readouterr().err
 
+class FakeDist:
+    name = "arras-tape"
+    version = "0.0.0"
+
+class FakeEntry:
+    def __init__(self, name, dist):
+        self.name = name
+        self.dist = dist
+
+def test_cli_missing_folder(monkeypatch, tmp_path, capsys):
+    """A file whose folder does not exist is not found (#118)"""
+    monkeypatch.setattr(arras.editor.cli, "editors", lambda: {"fake": FakeEditor()})
+    model = str(tmp_path / "example" / "case9.glm")
+    assert arras.editor.cli.main([model, "--no-browser"]) == 1
+    err = capsys.readouterr().err
+    assert f"'{model}' not found: folder '{tmp_path / 'example'}' does not exist" in err
+
+def test_cli_module_without_editor(monkeypatch, tmp_path, capsys):
+    """A module whose installed distribution has no editor is named, with the upgrade command (#118)"""
+    entries = [FakeEntry("tape", FakeDist()), FakeEntry("fake", None), FakeEntry("other", None)]
+    monkeypatch.setattr(arras.editor.cli.importlib.metadata, "entry_points", lambda group: entries)
+    monkeypatch.setattr(arras.editor.cli, "editors", lambda: {"fake": FakeEditor()})
+    monkeypatch.delenv("ARRAS_MODULE_REPOSITORY", raising=False)
+    upgrade = 'python -m pip install --upgrade --force-reinstall --no-deps "arras-tape @ git+https://github.com/arras-energy/arras-tape"'
+    assert arras.editor.cli.main([write(tmp_path / "t.glm", "module tape;"), "--no-browser"]) == 1
+    err = capsys.readouterr().err
+    assert "(it uses tape); the installed arras-tape 0.0.0 (module tape) provides no editor" in err
+    assert upgrade in err and "or use arras --edit without FILE" in err
+    # a new file: every installed module without an editor
+    assert arras.editor.cli.main([str(tmp_path / "new.txt"), "--no-browser"]) == 1
+    err = capsys.readouterr().err
+    assert "the installed arras-other (module other), arras-tape 0.0.0 (module tape) provide no editor" in err
+    # a module that no installed distribution provides gives no upgrade command
+    assert arras.editor.cli.main([write(tmp_path / "u.glm", "module unknown;"), "--no-browser"]) == 1
+    err = capsys.readouterr().err
+    assert "(it uses unknown); use arras --edit without FILE" in err
+    monkeypatch.setenv("ARRAS_MODULE_REPOSITORY", "https://example.org/{name}.git")
+    assert arras.editor.cli.without_editor(["tape"], {}).endswith('"arras-tape @ git+https://example.org/tape.git"')
+    assert arras.editor.cli.without_editor(["fake"], {"fake": FakeEditor()}) is None
+
 def test_cli_edit_file(monkeypatch, tmp_path, capsys):
     """`arras --edit FILE` runs the editor's command until it ends"""
     class Quick(FakeEditor):
