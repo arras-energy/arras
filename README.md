@@ -106,7 +106,7 @@ True
 
 See the [`arras.runner` documentation](https://arras-energy.github.io/arras/arras/runner.html) for the command line options, the synchronization passes, the handler rules, and the differences from gridlabd.
 
-## gridlabd modules in Python
+## gridlabd modules in Arras Energy
 
 Some gridlabd modules are ported to Python packages. A model loads one as gridlabd does, with `module NAME;`, and its objects work in `arras.Runner` simulations. None is installed with `arras`: they are in their own distributions, named `arras-NAME`, in the repositories `arras-energy/arras-NAME`. When a model loads a module that no installed package provides, `arras` looks for the repository `arras-energy/arras-NAME` and, if it exists, installs it with `pip` into the running Python, so the first run that loads it needs the network (set `ARRAS_MODULE_INSTALL=0` to turn this off; see `arras.model.install_module()`). Users can also install a module's distribution ahead of time:
 
@@ -121,6 +121,8 @@ pip install "arras-reliability @ git+https://github.com/arras-energy/arras-relia
 pip install "arras-residential @ git+https://github.com/arras-energy/arras-residential"
 pip install "arras-tape @ git+https://github.com/arras-energy/arras-tape"
 ```
+
+### Assert
 
 The first is the `assert` module (distribution `arras-assert`), whose objects check properties at each time step and stop the simulation when a check fails:
 
@@ -144,6 +146,8 @@ The first is the `assert` module (distribution `arras-assert`), whose objects ch
 
 `assert` is a Python keyword, so the package is imported with `importlib.import_module("assert")`. See the [`assert` documentation](https://arras-energy.github.io/arras-assert) for its classes `assert`, `double_assert`, `complex_assert`, `enum_assert`, and `int_assert`, and the differences from gridlabd.
 
+### Climate
+
 The `climate` module (distribution `arras-climate`) gives the weather of a site at each time step, read from a TMY2, TMY3, or CSV weather file, with the solar position, the solar flux on surfaces facing nine directions, the heat index, and an optional cloud model:
 
 ```python
@@ -162,6 +166,8 @@ The `climate` module (distribution `arras-climate`) gives the weather of a site 
 
 With `tmyfile ""` the model sets the weather; a file name is searched as given, then in the folders of the `climate::library_path` global. See the [`climate` documentation](https://arras-energy.github.io/arras-climate) for its classes `climate`, `weather`, and `csv_reader`, the class functions, and the differences from gridlabd.
 
+### Tape
+
 The `tape` module (distribution `arras-tape`) plays values from files into a model and records properties to files. The file `-` writes to the run's output:
 
 ```python
@@ -178,6 +184,8 @@ The `tape` module (distribution `arras-tape`) plays values from files into a mod
 ```
 
 The file operations of gridlabd's separate `tape_file` module are part of the `tape` package; the `memory` and `plot` tape modes are not implemented. See the [`tape` documentation](https://arras-energy.github.io/arras-tape) for its classes `player`, `shaper`, `recorder`, `multi_recorder`, `collector`, `histogram`, `group_recorder`, `violation_recorder`, `metrics_collector`, `metrics_collector_writer`, and `multiplayer`, and the differences from gridlabd. 
+
+### Pypower
 
 The `pypower` module (distribution `arras-pypower`) describes a transmission network as PYPOWER case tables (buses, branches, generators, generator costs, DC lines) and solves its power flow, or optimal power flow, whenever its inputs change. Loads, powerplants, powerlines, transformers, shunts, and relays reduce detailed models to those tables, and Python functions in a controllers module can control them:
 
@@ -199,6 +207,8 @@ The `pypower` module (distribution `arras-pypower`) describes a transmission net
 
 PYPOWER 5.1.16, the version gridlabd pins, is vendored in `arras` (the `powerflow` module, distribution `arras-powerflow`, uses it too), so `arras` needs numpy and scipy. See the [`pypower` documentation](https://arras-energy.github.io/arras-pypower) for its classes `bus`, `branch`, `dcline`, `gen`, `gencost`, `geodata`, `load`, `powerplant`, `powerline`, `relay`, `scada`, `shunt`, `transformer`, and `weather`, the controllers module, and the differences from gridlabd.
 
+### Powerflow
+
 The `powerflow` module (distribution `arras-powerflow`) solves the unbalanced three-phase power flow of a distribution network of nodes and links. It implements all 56 classes of gridlabd's powerflow module: the base classes `powerflow_object`, `node`, and `link`, then `fuse`, `line`, the `overhead_line`, `underground_line`, and `triplex_line` subclasses (matrices from conductors and spacing by Carson's equations), `transformer` and `regulator` (with automatic tap control), `switch` with `recloser` and `sectionalizer`, `capacitor`, `load`, and `meter`, the triplex classes, the weather-driven and scheduled loads, `building`, `substation`, `motor`, `vfd`, the controls (`volt_var_control`, `switch_coordinator`, `load_tracker`), `pole`, `pole_mount`, `ductbank`, `fault_check`, the dump writers, and the library classes; reliability and deltamode are not implemented. gridlabd's Newton-Raphson solver is replaced by the vendored PYPOWER, given the network in phase coordinates (one bus per node phase, the full 3x3 link admittances), so unbalanced flows are solved without a sequence reduction. `solver_method` is `NR` (the default), `FD_XB`, `FD_BX`, or `DC`; `FBS` is deprecated and solved with NR. An unbalanced load on a three-phase node, fed through a link from a swing node:
 
 ```
@@ -211,6 +221,8 @@ object node { name n2; phases ABCN; nominal_voltage 2401.8; power_A 100000+50000
 Node loads (`power_X`, `current_X`, `shunt_X`, wye or delta, or the `constant_*` and ZIP loads of a `load`) are positive when they draw power. The `generators`, `residential`, and `commercial` modules connect their objects to `powerflow` meters and nodes. See the [`powerflow` documentation](https://arras-energy.github.io/arras-powerflow) for the classes, the solver, and the differences from gridlabd.
 
 A distribution can provide other modules the same way, as an `arras.modules` entry point (see [`arras.model`](https://arras-energy.github.io/arras/arras/model.html)).
+
+### Residential
 
 The `residential` module (distribution `arras-residential`) models homes and their loads. It implements all of gridlabd's residential classes: `house` (gridlabd's `house_e`: the equivalent thermal parameter model of the indoor air and mass, the heating, cooling, and fan system, the thermostat, and a panel of circuits with breakers), the enduse loads attached to a house's panel (`ZIPload`, `appliance`, `waterheater`, `lights`, `plugload`, `occupantload`, `refrigerator`, `freezer`, `microwave`, `range`, `clotheswasher`, `dishwasher`, `dryer`, `evcharger`, `evcharger_det`, `thermal_storage`, all deriving from `residential_enduse`), and `rbsa`, a building load on a meter from RBSA load shapes. The classes gridlabd marks experimental keep its defects, which each class's documentation lists. A house takes its weather from a `climate` object and its circuit voltages from its parent `triplex_meter`, to which it adds its panel's loads for the `powerflow` solution. Implicit enduses need loadshapes, which `arras` does not model, so models set `residential::implicit_enduses` to `NONE`:
 
@@ -228,6 +240,8 @@ object triplex_meter {
 
 See the [`residential` documentation](https://arras-energy.github.io/arras-residential) for the classes and the differences from gridlabd.
 
+### Commercial
+
 The `commercial` module (distribution `arras-commercial`) models commercial buildings: `office` (a single-zone office with an equivalent thermal parameter model, an HVAC thermostat with economizer and auxiliary heat, lights, plugs, an occupancy schedule, and autosized equipment), `multizone` (heat transfer between two offices), `ceus` (a building load built from California Commercial End-Use Survey loadshapes and a ZIP composition per end use, on a powerflow meter), and `parking` (lighting, ventilation, and EV chargers, on a powerflow load):
 
 ```
@@ -239,6 +253,8 @@ object office {
 ```
 
 See the [`commercial` documentation](https://arras-energy.github.io/arras-commercial) for the classes and the differences from gridlabd.
+
+### Generators
 
 The `generators` module (distribution `arras-generators`) models distributed generation on `powerflow` networks: `solar` arrays and the `inverter` objects that connect them to a powerflow `meter` or `triplex_meter`, `battery`, `windturb_dg`, and `diesel_dg`. An inverter posts its output to its parent meter in each pass, so the powerflow solution includes it. The array gets its insolation from a `climate` object, or from the model in player mode as here; the inverter converts the DC power with its efficiency (0.9 for `PWM` by default):
 
