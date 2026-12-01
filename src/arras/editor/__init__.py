@@ -5,46 +5,64 @@
 Syntax
 ------
 
-    arras --edit [FILE] [-P|--project PROJECT] [-r|--root ROOT] [-p|--port PORT]
-                 [--host HOST] [--editor MODULE] [--no-browser] [--debug]
+    arras --edit [-P|--project PROJECT] [-r|--root ROOT] [-p|--port PORT]
+                 [--host HOST] [--no-browser] [--debug]
 
 `arras --edit` opens the Arras Energy page in a browser: a local server
 that manages *projects* (folders that collect the models, data, runs, and
-outputs of one study) and opens a model editor on each model file. The
-editor of a model comes from the gridlabd modules the model uses: a model
-that loads `module pypower;` opens in the editor that the `arras-pypower`
-distribution provides (Arras PyPower). Models whose modules provide no
-editor open in a text editor that checks the model with `arras.model`.
-
-`arras --edit FILE` runs the module editor of one file directly, without
-the projects page.
+outputs of one study) and edits the active model of a project in the
+editors of its modules. A project that uses `module pypower;` edits its
+model in the editor that the `arras-pypower` distribution provides (Arras
+PyPower), whose tabs and solver buttons appear in the page. Module
+editors open only in the page: `arras --edit` does not open a file on its
+own (`UIDESIGN.md`).
 
 Options
 -------
 
-  - `FILE`: model file to open in its module editor (a missing file is
-    created by the editor when it saves; its folder must exist). When no
-    editor opens it because the distributions of its modules have none,
-    the error names them and gives the command that upgrades them
-
-  - `-P|--project PROJECT`: project to open on the projects page (must exist)
+  - `-P|--project PROJECT`: project to open (must exist)
 
   - `-r|--root ROOT`: projects folder (default `~/arras-projects`, or the
     `ARRAS_PROJECTS` environment variable); ignored when a running server
-    is reused
+    is reused. The page can change it while it runs
 
-  - `-p|--port PORT`: server port (default 8070; for `FILE`, the module
-    editor's port, default 8050)
+  - `-p|--port PORT`: server port (default 8070)
 
   - `--host HOST`: interface to listen on (default `127.0.0.1`); any other
     value allows remote access, which has no authentication
 
-  - `--editor MODULE`: with `FILE`, the module whose editor opens the file
-    when more than one could
-
   - `--no-browser`: do not open a browser
 
   - `--debug`: show debug messages and raise exceptions with a traceback
+
+Page layout
+-----------
+
+The page follows `UIDESIGN.md` (decisions 16.14 to 16.21):
+
+  - The top bar holds, from the left: the Arras Energy brand, the project
+    name (typing a new name renames the project), the projects folder
+    dropdown (the folders used recently and a folder chooser), *Undo* and
+    *Redo* (sent to the active module editor), the active module dropdown
+    (the project's modules, and *Install module…* at its bottom), the
+    solver buttons and dropdowns that the active module editor exports,
+    and *Exit* at the right edge.
+
+  - The tab bar holds *Project*, then the tabs that the active module
+    editor exports, then *Results*, *Issues*, *Agent*, and *Settings*.
+
+  - The *Project* tab holds *New*, *Open*, *Save* (every open module
+    editor saves its model), and *Save as* (the project is copied under a
+    new name), the project description, its files by folder with the
+    active model, and the module manager (add and remove the project's
+    modules).
+
+  - *Results* and *Issues* show what the active module editor sends after
+    it loads, saves, or solves the model; *Agent* shows the module
+    editor's agent page, when it has one; *Settings* shows the module
+    editor's own settings above the standard ones: the module's globals
+    in the active model, the display precision of every unit that the
+    module's classes use, data import, and agents.
 
 Description
 -----------
@@ -59,20 +77,27 @@ The page (`arras --edit`) is expected to satisfy, given a projects folder:
      subfolders (`models`, `data`, `runs`, `outputs`); names that would
      leave them are refused.
 
-  3. The editors offered for a model file are those of the modules it
-     uses (`model_modules()`, `editors_for()`), followed by the text
-     editor. A module that no installed distribution provides is listed
-     as missing, and the page offers to install its distribution
+  3. The modules of a project are those its record lists (`modules`) and
+     those its active model uses (`model_modules()`). A module that no
+     installed distribution provides is listed as missing, and the page
+     offers to install its distribution
      (`arras.model.Model.module_installer`, `arras` decision 6.17).
 
-  4. Opening a model in a module editor starts one editor server for that
-     file and module (or reuses the one running) on a free loopback port
-     and opens it in a new browser tab (`arras.editor.servers`); the
-     module editor saves its edits to the model file.
+  4. Choosing the active module starts one editor server for the active
+     model and that module (or reuses the one running) on a free loopback
+     port, and shows its page inside the Arras Energy page
+     (`arras.editor.servers`); the module editor saves its edits to the
+     model file. Models whose modules provide no editor open in the text
+     editor, in a new browser tab.
 
-  5. Stopping the server stops every editor server it started.
+  5. Removing a module from a project deletes, after the user confirms
+     the list, the objects of its classes in every model of the project
+     and the objects that depend on them (children and objects that refer
+     to them), and drops its `module` statement (`remove_module()`).
 
-  6. `arras --edit` starts a server only if no Arras Energy server answers
+  6. Stopping the server stops every editor server it started.
+
+  7. `arras --edit` starts a server only if no Arras Energy server answers
      on the port; otherwise it opens the page on the running server,
      whatever its projects folder.
 
@@ -100,6 +125,51 @@ started with the command `Editor.command()` returns. It must
 
   4. not open a browser, and stop when it receives `SIGTERM`.
 
+An editor that sets `Editor.embeds` serves a page that runs inside the
+Arras Energy page, in a frame opened at `Editor.embed_url()`, and talks
+to it with the page protocol below. Other editors' pages are shown in the
+frame as they are, with one tab named for the editor.
+
+Page protocol
+-------------
+
+The Arras Energy page and the module editor's page exchange
+`window.postMessage()` messages, each an object with `arras` set to
+`PROTOCOL` (1) and a `type`. The frame URL's `embed` parameter is the
+origin of the Arras Energy page: the module page sends only to it and
+accepts messages only from its parent window at that origin; the Arras
+Energy page accepts messages only from the frame of the editor at the
+editor's origin.
+
+Module page to Arras Energy page:
+
+| `type` | Fields | Meaning |
+| ------ | ------ | ------- |
+| `ui` | `tabs`, `solvers`, `units`, `settings`, `agent`, `agents` | what the module exports: `tabs` `[{id, title, tooltip?, count?}]` shown between *Project* and *Results*; `solvers` `[{id, title, tooltip?, disabled?, busy?, items?: [{id, title, group?, tooltip?, disabled?}]}]` shown after the module dropdown (a solver with `items` is a dropdown); `units` `[{key, label, default}]` the display precision keys it uses; `settings` (bool) it has its own settings section; `agent` (bool) it has an agent page; `agents` the agent back ends it offers |
+| `state` | `name`, `path`, `dirty`, `can_undo`, `can_redo` | the model's state, for the top bar |
+| `results` | `results` | the *Results* page (`null`: no results): `{title, status, status_text, cards: [{label, value, status?}], actions: [{id, title, tooltip?}], steps?: {labels, current}, tables: [{title, columns, rows, wide?}], notes: [{title, items}], log}` |
+| `issues` | `issues` | the *Issues* page: `[{level, where, message, goto?, detail?: {explain, constraints: [{element, constraint, value, goto?}]}}]` |
+| `height` | `page`, `height` | the height in pixels of the module's section of the *Settings* page |
+| `tab` | `page` | the module page showed one of its tabs by itself (e.g. after `goto`); the Arras Energy page selects it |
+| `reply` | `id`, `ok`, `error?`, `notes?`, `confirm?`, `retry?` | the answer to a command that carried an `id` (`save`); with `confirm`, the save needs the user's confirmation, and `save` is sent again with `retry` when the user confirms |
+
+Arras Energy page to module page:
+
+| `type` | Fields | Meaning |
+| ------ | ------ | ------- |
+| `show` | `page` | show a tab exported in `ui`, `settings` (the module's settings section only), or `agent` |
+| `undo`, `redo` | | undo or redo the last edit |
+| `save` | `id`, `retry?` | save the model to its file (`retry`: the fields a `reply` with `confirm` asked to send again); answered with `reply` |
+| `solve` | `solver`, `item` | run a solver exported in `ui` (`item`: the dropdown item, or `null`) |
+| `settings` | `precision`, `dropna`, `agent` | the standard settings: decimal places by unit key (`null`: full precision), what imports do with missing values, and the agent back end and API key source (`{agent, keySource, key, keyFile}`) |
+| `action` | `id` | a *Results* action button was clicked |
+| `step` | `step` | a step of a multistep result was chosen on *Results* |
+| `goto` | `goto` | an issue or constraint with a `goto` value was clicked |
+
+The module page sends `ui`, `state`, `results`, and `issues` when it has
+loaded and again whenever they change, and stays usable on its own
+(keyboard shortcuts, its own pop-up messages).
+
 A module editor edits the objects of some classes of its module, not the
 whole model. When it saves a model file that holds other objects (of its
 module's other classes or of other modules), it keeps them by default: it
@@ -125,6 +195,10 @@ implements `opens()`; an editor that can create new models implements
 | `model_modules(path)` | the modules a model file uses |
 | `editors_for(path)` | the editors that can open a model file |
 | `save_model(path, text, owns)` | write a model, keeping the objects of other modules (16.13) |
+| `module_info(path, module)` | the globals of a module in a model, and the units its classes use (16.18) |
+| `set_globals(path, module, values)` | change module globals in a model file (16.18) |
+| `remove_module(path, module, confirm)` | list, or delete, the objects that need a module in a model file (16.17) |
+| `PROTOCOL` | version of the page protocol |
 | `EditorError` | the exception of this package |
 
 Examples
@@ -152,8 +226,10 @@ A module editor:
     ...             "--port", str(port), "--token", token]
     >>> TapeEditor().url("localhost", 8050, "abc")
     'http://localhost:8050/?token=abc'
+    >>> TapeEditor().embed_url("localhost", 8050, "abc", "http://localhost:8070")
+    'http://localhost:8050/?token=abc&embed=http%3A%2F%2Flocalhost%3A8070'
     >>> TapeEditor().to_dict()
-    {'module': 'tape', 'title': 'Tape editor', 'formats': ['glm'], 'templates': []}
+    {'module': 'tape', 'title': 'Tape editor', 'formats': ['glm'], 'templates': [], 'embeds': False}
 
 What is not promised
 --------------------
@@ -161,6 +237,15 @@ What is not promised
   - One user on the local machine: there is no authentication beyond the
     loopback check and the editor tokens, and no locking; two browser tabs
     editing the same project see each other's changes only on refresh.
+
+  - Changing a module global on the *Settings* page and removing a module
+    rewrite the model files with `arras.model`, as `save_model()` does
+    (comments, macros, and `#include` structure are not kept), and
+    restart the module editors of the project, which then read the files
+    again; the page asks to save unsaved edits first.
+
+  - The standard settings (display precision, data import, agents) are
+    kept in the browser's storage, not in the project.
 
   - Deleting files and projects is permanent (no trash folder).
 
@@ -183,7 +268,10 @@ What is not promised
     trust.
 
   - A module editor runs as its own process and may open and save any file
-    it is asked to; the projects page passes it only files of a project.
+    it is asked to; the page passes it only files of a project.
+
+  - `arras --edit` no longer opens a model file on its own (`arras --edit
+    FILE` was removed, 16.1): models are edited in a project.
 
 Differences from gridlabd
 -------------------------
@@ -199,8 +287,11 @@ References
 
 import os
 import re
+import sys
 import json
 import logging
+import subprocess
+import urllib.parse
 import importlib.metadata
 from typing import Any, Iterable
 
@@ -210,6 +301,10 @@ _logger = logging.getLogger(__file__)
 
 ENTRY_POINTS = "arras.editors"
 """Entry point group of module editors; each entry point is named for its module"""
+
+PROTOCOL = 1
+"""Version of the page protocol between the Arras Energy page and the
+module editors' pages (the `arras` field of every message)"""
 
 class EditorError(ArrasException):
     """Model editor error"""
@@ -242,6 +337,11 @@ class Editor:
     new_formats:tuple[str, ...] = ()
     """File extensions `new_model()` creates (none by default)"""
 
+    embeds:bool = False
+    """Whether the editor's page runs inside the Arras Energy page and
+    exports its tabs, solvers, results, and issues with the page protocol
+    (16.16); other editors' pages are shown as they are"""
+
     def command(self, path:str, host:str, port:int, token:str) -> list[str]:
         """Command line that starts the editor server for one file
 
@@ -268,6 +368,13 @@ class Editor:
         """URL of the editor page (default `http://HOST:PORT/?token=TOKEN`)"""
         return f"http://{host}:{port}/?token={token}"
 
+    def embed_url(self, host:str, port:int, token:str, parent:str) -> str:
+        """URL of the editor page inside the Arras Energy page: `url()` with
+        the `embed` parameter set to `parent`, the origin of the Arras
+        Energy page (e.g. `http://localhost:8070`)"""
+        url = self.url(host, port, token)
+        return url + ("&" if "?" in url else "?") + "embed=" + urllib.parse.quote(parent, safe="")
+
     def templates(self) -> list[str]:
         """Names of the models `new_model()` can start from (none by default)"""
         return []
@@ -283,10 +390,10 @@ class Editor:
         raise EditorError(f"{self.title or self.module} does not create models")
 
     def to_dict(self) -> dict[str, Any]:
-        """The editor as the page lists it: `module`, `title`, `formats`, `templates`
-        (and `new_formats` when the editor creates models)"""
+        """The editor as the page lists it: `module`, `title`, `formats`, `templates`,
+        `embeds` (and `new_formats` when the editor creates models)"""
         result = {"module": self.module, "title": self.title or self.module,
-            "formats": list(self.formats), "templates": self.templates()}
+            "formats": list(self.formats), "templates": self.templates(), "embeds": bool(self.embeds)}
         if self.new_formats:
             result["new_formats"] = list(self.new_formats)
         return result
@@ -434,9 +541,6 @@ def save_model(path:str, text:str, owns:Iterable[str], source:str|None=None) -> 
     - `EditorError`: the source model cannot be read, `text` cannot be
       read into it, or the file cannot be written
     """
-    # pylint: disable=import-outside-toplevel
-    import sys
-    import subprocess
     if source is None and os.path.exists(path):
         source = path
     if source is None or os.path.splitext(source)[1].lower() not in (".glm", ".json"):
@@ -446,26 +550,118 @@ def save_model(path:str, text:str, owns:Iterable[str], source:str|None=None) -> 
         except OSError as err:
             raise EditorError(f"cannot write '{path}': {err}") from err
         return []
-    from arras.model import Model
+    request = {"path": os.path.abspath(path), "text": text, "owns": list(owns),
+        "source": os.path.abspath(source)}
+    answer = _helper("arras.editor._save", request, os.path.dirname(os.path.abspath(source)),
+        SAVE_TIMEOUT, f"saving '{path}'")
+    return answer["notes"]
+
+def _helper(module:str, request:dict, cwd:str, timeout:float, what:str) -> dict:
+    """Run `python -m MODULE` with `request` as JSON on stdin and return the
+    JSON object of its last output line; module installs are turned off in
+    it when they are off here"""
+    from arras.model import Model # pylint: disable=import-outside-toplevel
     env = dict(os.environ)
-    if Model.module_installer is None: # installs turned off here: also in the save
+    if Model.module_installer is None: # installs turned off here: also in the helper
         env["ARRAS_MODULE_INSTALL"] = "0"
-    request = json.dumps({"path": os.path.abspath(path), "text": text, "owns": list(owns),
-        "source": os.path.abspath(source)})
     try:
-        result = subprocess.run([sys.executable, "-m", "arras.editor._save"], input=request,
-            cwd=os.path.dirname(os.path.abspath(source)), env=env, capture_output=True, text=True,
-            timeout=SAVE_TIMEOUT, check=False)
+        result = subprocess.run([sys.executable, "-m", module], input=json.dumps(request),
+            cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired as err:
-        raise EditorError(f"saving '{path}' did not finish in {SAVE_TIMEOUT} s") from err
+        raise EditorError(f"{what} did not finish in {timeout} s") from err
     try:
         answer = json.loads(result.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError) as err:
         lines = result.stderr.strip().splitlines()
-        raise EditorError(f"saving '{path}' failed: {lines[-1] if lines else result.returncode}") from err
+        raise EditorError(f"{what} failed: {lines[-1] if lines else result.returncode}") from err
     if answer.get("error"):
         raise EditorError(answer["error"])
-    return answer["notes"]
+    return answer
 
-__all__ = ["Editor", "EditorError", "ENTRY_POINTS", "editors", "get_editor",
-    "model_modules", "editors_for", "save_model", "cli", "project", "servers", "server"]
+def module_info(path:str|None, module:str) -> dict[str, Any]:
+    """The globals of `module` in a model, and the units its classes use
+
+    The model is read with `arras.model.Model` in a separate process
+    (`python -m arras.editor._modules`), as `save_model()` does; without a
+    model (or a missing file) the module is loaded into an empty model, so
+    its globals have their defaults.
+
+    Arguments
+    ---------
+    - `path`: `.glm` or `.json` model file, or `None`
+    - `module`: module name
+
+    Returns
+    -------
+    - `dict`: `globals`, a list of `{name, type, unit, value, keywords,
+      description, access}` (`name` without the `MODULE::` prefix), in the
+      module's order; `units`, the sorted units of the properties of the
+      module's classes; `classes`, the module's class names
+
+    Exceptions
+    ----------
+    - `EditorError`: the model or the module cannot be read
+    """
+    exists = path is not None and os.path.isfile(path)
+    request = {"action": "info", "path": os.path.abspath(path) if exists else None, "module": module}
+    return _helper("arras.editor._modules", request, os.path.dirname(os.path.abspath(path)) if exists else os.getcwd(),
+        SAVE_TIMEOUT, f"reading module '{module}'")
+
+def set_globals(path:str, module:str, values:dict[str, Any]) -> None:
+    """Change globals of `module` in a model file
+
+    The model is read with `arras.model.Model`, the globals `MODULE::NAME`
+    are set (each value as GLM text), and the file is written with
+    `Model.write()`, in a separate process; the file is rewritten as
+    `save_model()` writes it (16.13).
+
+    Arguments
+    ---------
+    - `path`: `.glm` or `.json` model file
+    - `module`: module name
+    - `values`: global names (without the prefix) and values
+
+    Exceptions
+    ----------
+    - `EditorError`: the model cannot be read or written, or a global is
+      not one of the module's or its value is refused
+    """
+    request = {"action": "globals", "path": os.path.abspath(path), "module": module,
+        "values": {str(k): str(v) for k, v in values.items()}}
+    _helper("arras.editor._modules", request, os.path.dirname(os.path.abspath(path)),
+        SAVE_TIMEOUT, f"setting the globals of '{path}'")
+
+def remove_module(path:str, module:str, confirm:bool=False) -> dict[str, Any]:
+    """List, or delete, the objects of a model file that need `module`
+
+    The objects that need the module are those of its classes, their
+    children (and theirs), and the objects that refer to any of them by
+    an `object` property, repeated until no more are found. With
+    `confirm`, they are deleted, the module and its classes and globals
+    are dropped, and the file is written with `Model.write()` (rewritten
+    as `save_model()` writes it); a file without such objects that loads
+    the module is rewritten too, without its `module` statement. The work
+    runs in a separate process.
+
+    Arguments
+    ---------
+    - `path`: `.glm` or `.json` model file
+    - `module`: module name
+    - `confirm`: delete them (else only list them)
+
+    Returns
+    -------
+    - `dict`: `objects`, the names of the objects, `uses`, whether the
+      model loads the module, and `removed`, whether the file was written
+
+    Exceptions
+    ----------
+    - `EditorError`: the model cannot be read or written
+    """
+    request = {"action": "remove", "path": os.path.abspath(path), "module": module, "confirm": bool(confirm)}
+    return _helper("arras.editor._modules", request, os.path.dirname(os.path.abspath(path)),
+        SAVE_TIMEOUT, f"removing module '{module}' from '{path}'")
+
+__all__ = ["Editor", "EditorError", "ENTRY_POINTS", "PROTOCOL", "editors", "get_editor",
+    "model_modules", "editors_for", "save_model", "module_info", "set_globals", "remove_module",
+    "cli", "project", "servers", "server"]

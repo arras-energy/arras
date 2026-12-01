@@ -171,3 +171,88 @@ def test_check_module_runs(tmp_path):
     out = subprocess.run([sys.executable, "-m", "arras.editor._check", str(path)], capture_output=True,
         text=True, check=True).stdout
     assert json.loads(out) == {"ok": True, "objects": 1, "modules": [], "problems": [], "error": None}
+
+def test_root_and_folders(app, client, post, tmp_path):
+    """The projects folder can change while the page runs; the chooser lists folders (16.20)"""
+    post("/api/projects/new", {"name": "s1"})
+    status, data = post("/api/folders", {})
+    assert status == 200 and data["folders"] == ["s1"] and data["projects"] == 1
+    assert data["path"] == app.config["WORKSPACE"].root and data["parent"] == str(tmp_path)
+    assert post("/api/folders", {"path": str(tmp_path / "none")})[0] == 400
+    status, data = post("/api/root", {"root": str(tmp_path / "other")})
+    assert status == 200 and data["root"] == str(tmp_path / "other")
+    assert client.get("/api/meta").get_json()["root"] == str(tmp_path / "other")
+    assert client.get("/api/projects").get_json()["projects"] == []
+    assert post("/api/root", {"root": " "})[0] == 400
+    assert client.get("/api/meta").get_json()["protocol"] == 1
+
+def test_rename_copy_active(client, post):
+    """Projects are renamed and copied; the active model and module are kept in the record (16.15, 16.21)"""
+    post("/api/projects/new", {"name": "s1"})
+    post("/api/projects/s1/models/new", {"file": "a.glm", "editor": "fake"})
+    status, data = post("/api/projects/s1/models/new", {"file": "b.glm"})
+    assert data["model"] == "b.glm" and data["module"] is None
+    status, data = post("/api/projects/s1/active", {"model": "a.glm", "module": "fake"})
+    assert data["model"] == "a.glm" and data["module"] == "fake"
+    assert [m["name"] for m in data["modules"]] == ["fake"] and data["modules"][0]["used"]
+    assert post("/api/projects/s1/active", {"model": "none.glm"})[0] == 400
+    status, data = post("/api/projects/s1/rename", {"folder": "models", "file": "a.glm", "new": "c.glm"})
+    assert data["model"] == "c.glm"
+    status, data = post("/api/projects/s1/rename-project", {"new": "s2"})
+    assert status == 200 and data["name"] == "s2" and data["model"] == "c.glm"
+    assert client.get("/api/projects/s1").status_code == 400
+    status, data = post("/api/projects/s2/copy", {"new": "s3"})
+    assert data["name"] == "s3" and [f["name"] for f in data["folders"]["models"]] == ["b.glm", "c.glm"]
+    assert post("/api/projects/s2/copy", {"new": "s3"})[0] == 400
+    assert post("/api/projects/s2/rename-project", {"new": "../x"})[0] == 400
+    status, data = post("/api/projects/s3/remove", {"folder": "models", "file": "c.glm"})
+    assert data["model"] == "b.glm"
+
+def test_modules(client, post, monkeypatch, fakemod):
+    """Modules are added to and removed from a project, with the objects that need them (16.17)"""
+    import arras.editor.server # pylint: disable=import-outside-toplevel
+    monkeypatch.setattr(arras.editor.server, "_module_installed", lambda name: name == "fakemod")
+    monkeypatch.setattr(arras.editor.server, "_distribution", lambda name: ("arras-fakemod", "0.0.0") if name == "fakemod" else (None, None))
+    post("/api/projects/new", {"name": "s1"})
+    status, data = post("/api/projects/s1/modules/add", {"module": "nomodule"})
+    assert status == 400 and "module installs are turned off" in data["error"]
+    status, data = post("/api/projects/s1/modules/add", {"module": "fakemod"})
+    assert status == 200 and data["model"] == "s1.glm" and data["module"] == "fakemod"
+    assert data["modules"][0] == {"name": "fakemod", "added": True, "used": True, "installed": True,
+        "distribution": "arras-fakemod", "version": "0.0.0", "editor": False, "title": None, "embeds": False, "hint": None}
+    assert "module fakemod;" in client.get("/api/projects/s1/file/models/s1.glm").data.decode()
+    # globals of the active model
+    data = client.get("/api/projects/s1/globals?module=fakemod").get_json()
+    assert [g["name"] for g in data["globals"]] == ["gain", "mode", "status"]
+    assert client.get("/api/projects/s1/globals").status_code == 400
+    status, data = post("/api/projects/s1/globals", {"module": "fakemod", "values": {"gain": "5 V"}})
+    assert status == 200 and data["globals"][0]["value"] == "+5 V"
+    assert post("/api/projects/s1/globals", {"module": "fakemod", "values": {}})[0] == 400
+    # removing a module whose objects others need asks first
+    text = client.get("/api/projects/s1/file/models/s1.glm").data.decode()
+    text += 'class node { object ref; }\nobject fakemod.thing { name "t1"; }\nobject node { name "n1"; ref "t1"; }\nobject node { name "n2"; }\n'
+    post("/api/projects/s1/text/save", {"folder": "models", "file": "s1.glm", "text": text})
+    status, data = post("/api/projects/s1/modules/remove", {"module": "fakemod"})
+    assert status == 200 and data == {"confirm": True, "objects": {"s1.glm": ["t1", "n1"]}}
+    status, data = post("/api/projects/s1/modules/remove", {"module": "fakemod", "confirm": True})
+    assert status == 200 and data["modules"] == [] and data["module"] is None
+    text = client.get("/api/projects/s1/file/models/s1.glm").data.decode()
+    assert "fakemod" not in text and '"n2"' in text and '"n1"' not in text
+
+class EmbedEditor(FakeEditor):
+    module = "embed"
+    title = "Embedded editor"
+    embeds = True
+
+def test_editor_open_embed(app, client, post):
+    """The page opens the editor of the active module on the active model, in a frame (16.16)"""
+    app.config["EDITORS"] = lambda: {"fake": FakeEditor(), "embed": EmbedEditor()}
+    post("/api/projects/new", {"name": "s1"})
+    post("/api/projects/s1/models/new", {"file": "a.glm", "editor": "fake"})
+    record = app.config["WORKSPACE"].get("s1")
+    record.update(modules=["embed"])
+    status, data = post("/api/editor/open", {"project": "s1", "module": "embed", "parent": "http://localhost:8070"})
+    assert status == 200 and data["file"] == "a.glm" and data["embeds"] is True and data["title"] == "Embedded editor"
+    assert data["embed_url"].endswith("&embed=http%3A%2F%2Flocalhost%3A8070")
+    assert post("/api/editor/stop", {"project": "s1"})[1] == {"stopped": True}
+    assert post("/api/editor/stop", {"project": "s1"})[1] == {"stopped": False}

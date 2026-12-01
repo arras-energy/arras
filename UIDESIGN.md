@@ -13,3 +13,15 @@ The UI is based on the `eudoxys/ppedit` package with the following changes:
 5. Add all the tabs exported by the active module's editor between the `Project` and the `Results` and display their corresponding page when selected.
 
 6. Add all the solvers button/dropdowns exported by the active module to the right of the active module select dropdown on the top bar.
+
+## Clarifications (maintainer, 2026-12-01)
+
+7. The `New`, `Open`, `Save`, and `Save As` buttons on the `Project` tab act on the project: `New` creates a project, `Open` opens another project of the projects folder, `Save` saves the models of every open module editor, and `Save As` copies the project under a new name.
+
+8. Module editors are no longer opened directly from the command line (`arras --edit FILE` is removed); they open only in the Arras Energy page.
+
+9. The `Results`, `Issues`, `Agent`, and `Settings` tabs remain in Arras. Modules update `Results` and `Issues` through the data they send after loads, saves, solves, etc. When a module is selected, the `Settings` page shows the module-specific settings above the standard settings, which include all the module's globals, all units used by classes in the module, data import settings, and agent settings.
+
+10. Removing a module deletes the objects that need it, and those that depend on them, from every model in the project's `models/` folder.
+
+The implementation is described in `DESIGN.md` decisions 16.14 to 16.21, and the page protocol between the Arras Energy page and the module editors in the `arras.editor` documentation.

@@ -7,7 +7,7 @@ the files of one project.
 
 Layout of a project folder `ROOT/NAME/`:
 
-    arras-project.json  project record (see `Project.record`)
+    arras-project.json  project record (see `Project.record`, `RECORD_FIELDS`)
     models/             models (.glm, .json, and the formats module editors open)
     data/               data the models read (players, weather, CSV files)
     runs/               simulation setups (planned run tool)
@@ -27,6 +27,12 @@ Examples
     ['notes.txt']
     >>> [p.name for p in ws.projects()]
     ['ieee13']
+    >>> _ = project.update(modules=["pypower"], model="ieee13.glm", module="pypower")
+    >>> ws.rename("ieee13", "ieee13a").record["modules"]
+    ['pypower']
+    >>> copy = ws.copy("ieee13a", "ieee13b")
+    >>> [p.name for p in ws.projects()], copy.record["name"]
+    (['ieee13a', 'ieee13b'], 'ieee13b')
 
 Caveats
 -------
@@ -59,6 +65,20 @@ FOLDERS = {
     "outputs": "Simulation outputs (planned)",
     }
 """Standard project subfolders and what each holds"""
+
+RECORD_FIELDS = {
+    "application": "`arras`",
+    "version": "version of `arras` that created the project",
+    "name": "project name (the folder name)",
+    "description": "text shown on the page",
+    "created": "UTC ISO 8601 time of creation",
+    "modified": "UTC ISO 8601 time of the last change",
+    "modules": "modules added to the project on the page (16.15)",
+    "model": "file name in `models/` of the active model (16.15)",
+    "module": "the active module, whose editor edits the active model (16.15)",
+    }
+"""Fields of the project record; `modules`, `model`, and `module` are set
+by the page and may be missing"""
 
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 """Allowed project and file names: letters, digits, `_`, `.`, `-`; no leading `.`"""
@@ -107,8 +127,7 @@ class Project:
 
     @property
     def record(self) -> dict:
-        """Project record from `arras-project.json`: `application`, `version`,
-        `name`, `description`, `created`, `modified` (UTC ISO 8601)"""
+        """Project record from `arras-project.json` (`RECORD_FIELDS`)"""
         try:
             with open(os.path.join(self.path,RECORD),encoding="utf-8") as fh:
                 data = json.load(fh)
@@ -282,6 +301,47 @@ class Workspace:
         project.folders()
         _logger.info("created project %s",path)
         return project
+
+    def rename(self,name:str,new:str) -> Project:
+        """Rename project `name` to `new` (its folder and its record's `name`)
+
+        Exceptions
+        ----------
+
+          - `ProjectError`: invalid name, no such project, or `new` exists
+        """
+        project = self.get(name)
+        path = os.path.join(self.root,check_name(new,"project name"))
+        if os.path.exists(path):
+            raise ProjectError(f"'{new}' already exists in {self.root}")
+        os.rename(project.path,path)
+        renamed = Project(path)
+        data = renamed.record
+        data.update(name=new,modified=_now())
+        renamed._write_record(data) # pylint: disable=protected-access
+        _logger.info("renamed project %s to %s",project.path,path)
+        return renamed
+
+    def copy(self,name:str,new:str) -> Project:
+        """Copy project `name` and all its files to a new project `new`
+
+        Exceptions
+        ----------
+
+          - `ProjectError`: invalid name, no such project, or `new` exists
+        """
+        project = self.get(name)
+        path = os.path.join(self.root,check_name(new,"project name"))
+        if os.path.exists(path):
+            raise ProjectError(f"'{new}' already exists in {self.root}")
+        shutil.copytree(project.path,path)
+        copied = Project(path)
+        now = _now()
+        data = copied.record
+        data.update(name=new,created=now,modified=now)
+        copied._write_record(data) # pylint: disable=protected-access
+        _logger.info("copied project %s to %s",project.path,path)
+        return copied
 
     def delete(self,name:str):
         """Delete project `name` and everything in it (permanent)"""
