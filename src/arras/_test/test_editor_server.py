@@ -166,7 +166,7 @@ def test_exit(app, post):
     assert app.config["STOPPED"] == [True]
 
 def test_exit_beacon(app, client):
-    """Closing the window with unsaved changes stops the server after a grace period,
+    """Closing the window stops the server after a grace period,
     unless the page comes back (a reload); the beacon needs the page's token"""
     import time # pylint: disable=import-outside-toplevel
     token = client.get("/api/meta").get_json()["exit_token"]
@@ -178,6 +178,20 @@ def test_exit_beacon(app, client):
     time.sleep(0.5)
     assert app.config["STOPPED"] == []
     client.post("/api/exit/beacon", json={"token": token})
+    time.sleep(0.5)
+    assert app.config["STOPPED"] == [True]
+
+def test_exit_last_page(app, client, post):
+    """Closing a page window stops the server only when it was the last one open"""
+    import time # pylint: disable=import-outside-toplevel
+    token = client.get("/api/meta").get_json()["exit_token"]
+    app.config["EXIT_GRACE"] = 0.3
+    assert post("/api/page", {"page": "a"}) == (200, {"pages": 1})
+    assert post("/api/page", {"page": "b"}) == (200, {"pages": 2})
+    client.post("/api/exit/beacon", json={"token": token, "page": "a"}) # b is still open
+    time.sleep(0.5)
+    assert app.config["STOPPED"] == []
+    client.post("/api/exit/beacon", json={"token": token, "page": "b"}) # the last one
     time.sleep(0.5)
     assert app.config["STOPPED"] == [True]
 

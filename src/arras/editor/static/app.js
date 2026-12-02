@@ -867,7 +867,9 @@ function filesSection() {
         `${name}/`, h("span", { class: "count" }, (p.folders[name] || []).length)))),
     box,
     planned.length ? h("p", { class: "muted tools-note" }, "Planned tools: ", planned.map((t, i) => [i ? ", " : "",
-      h("a", { href: `/${t.name}/?project=${enc(p.name)}`, title: t.summary }, t.title)])) : null);
+      // location.replace(): no history entry, so that Exit can still close the window (16.22)
+      h("a", { href: `/${t.name}/?project=${enc(p.name)}`, title: t.summary,
+        onclick: (e) => { e.preventDefault(); location.replace(e.currentTarget.href); } }, t.title)])) : null);
 }
 
 function projectPage() {
@@ -1229,8 +1231,12 @@ function exitServer() {
 }
 
 // Closing the window: with unsaved changes the browser asks to leave (its own
-// words: browsers do not show a page's text); when the user leaves, the
-// server stops (POST /api/exit/beacon, which waits briefly, so a reload keeps it)
+// words: browsers do not show a page's text). When the window closes or
+// leaves, the page sends POST /api/exit/beacon with its id, and the server
+// stops when no other page window is open (POST /api/page), after a short
+// wait, so a reload keeps it running.
+const PAGE_ID = (() => { try { return crypto.randomUUID(); } catch (_) { return `${Date.now()}-${Math.random().toString(36).slice(2)}`; } })();
+function pageOpen() { api("/api/page", { page: PAGE_ID }).catch(() => { /* server stopped */ }); }
 function unsaved() { return !S.exited && [...S.frames.values()].some(f => f.state && f.state.dirty); }
 
 // ---- start -----------------------------------------------------------------------
@@ -1249,6 +1255,8 @@ async function start() {
     if (!e.target.closest(".dropdown")) closeMenus();
   });
   $("#exit-btn").onclick = exitServer;
+  // the brand opens no project without a history entry (Exit closes only a tab with one, 16.22)
+  $(".brand").onclick = (e) => { e.preventDefault(); go(""); };
   $("#undo-btn").onclick = () => post(activeFrame(), { type: "undo" });
   $("#redo-btn").onclick = () => post(activeFrame(), { type: "redo" });
   const name = $("#project-name");
@@ -1261,13 +1269,15 @@ async function start() {
     if (mod && e.key.toLowerCase() === "z" && !inField && activeFrame()) { e.preventDefault(); post(activeFrame(), { type: e.shiftKey ? "redo" : "undo" }); }
   });
   window.addEventListener("beforeunload", (e) => { if (unsaved()) { e.preventDefault(); e.returnValue = ""; } });
-  window.addEventListener("pagehide", () => {  // reached only after the user chose to leave
-    if (unsaved() && S.meta && S.meta.exit_token) {
-      navigator.sendBeacon("/api/exit/beacon", new Blob([JSON.stringify({ token: S.meta.exit_token })], { type: "application/json" }));
+  window.addEventListener("pagehide", () => {  // with unsaved changes, reached only after the user chose to leave
+    if (!S.exited && S.meta && S.meta.exit_token) {
+      navigator.sendBeacon("/api/exit/beacon", new Blob([JSON.stringify({ token: S.meta.exit_token, page: PAGE_ID })], { type: "application/json" }));
     }
   });
+  window.addEventListener("pageshow", (e) => { if (e.persisted && !S.exited) pageOpen(); });  // back from the back-forward cache
   try {
     await loadMeta();
+    pageOpen();
     await loadProjects();
   } catch (err) {
     toast(err.message, true);

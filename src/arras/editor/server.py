@@ -73,12 +73,15 @@ All `POST` requests must carry the header `X-Arras: 1` and a JSON body
   - `POST /api/editor/stop`: `{"project", "file"?, "module"?}` -> `{"stopped": bool}`
     (without `file`, every editor server of the project)
   - `POST /api/exit`: stop the editor servers and the page server
-  - `POST /api/exit/beacon`: `{"token"}` (`exit_token` of `/api/meta`) ->
-    `{"exit": true}`: what the page sends with `navigator.sendBeacon()` when
-    its window closes after the user chose to leave unsaved changes; stops
-    the servers after `EXIT_GRACE` seconds unless another request comes
-    first. It needs no `X-Arras` header (a beacon cannot send one), but its
-    JSON body must carry the token, which only the page can read
+  - `POST /api/page`: `{"page"}` -> `{"pages": n}`: a page window opened (or
+    came back from the browser's back-forward cache) with the id `page`
+  - `POST /api/exit/beacon`: `{"token", "page"?}` (`exit_token` of
+    `/api/meta`) -> `{"exit": true}`: what the page sends with
+    `navigator.sendBeacon()` when its window closes or leaves; when no other
+    page window is open (`POST /api/page`), stops the servers after
+    `EXIT_GRACE` seconds unless another request comes first (a reload). It
+    needs no `X-Arras` header (a beacon cannot send one), but its JSON body
+    must carry the token, which only the page can read
 
 Pages: `/` (the Arras Energy page), `/text/?project=P&folder=F&file=NAME` (text editor),
 and the planned tools at `/data/`, `/run/`, `/output/`.
@@ -127,8 +130,9 @@ CHECK_TIMEOUT = 120
 """Seconds a text editor check may take"""
 
 EXIT_GRACE = 3.0
-"""Seconds `POST /api/exit/beacon` waits before it stops the server; any
-other request in that time (the page reloading) cancels it"""
+"""Seconds `POST /api/exit/beacon` waits, after the last page window closed,
+before it stops the server; any other request in that time (the page
+reloading) cancels it"""
 
 MAX_UPLOAD = 512 * 1024 * 1024
 """Largest accepted upload request, in bytes"""
@@ -194,6 +198,7 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
     app.config["EXIT_GRACE"] = EXIT_GRACE
     exit_token = secrets.token_urlsafe(16)
     pending_exit = {"timer": None}
+    pages = set() # ids of the open page windows (POST /api/page, /api/exit/beacon)
 
     from arras.editor._stub import blueprints # pylint: disable=import-outside-toplevel
     for bp in blueprints():
@@ -702,9 +707,15 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
         servers.stop_all()
         app.config["SHUTDOWN"]()
 
+    @app.post("/api/page")
+    def page_open():
+        pages.add(str(body()["page"]))
+        return jsonify(pages=len(pages))
+
     @app.post("/api/exit/beacon")
     def exit_beacon():
-        if pending_exit["timer"] is None:
+        pages.discard(str((request.get_json(silent=True) or {}).get("page", "")))
+        if not pages and pending_exit["timer"] is None:
             pending_exit["timer"] = threading.Timer(app.config["EXIT_GRACE"], exit_now)
             pending_exit["timer"].daemon = True
             pending_exit["timer"].start()

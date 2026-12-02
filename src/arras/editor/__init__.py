@@ -69,9 +69,9 @@ The page follows `UIDESIGN.md` (decisions 16.14 to 16.22):
 
   - *Exit* asks first ("Exit without saving changes?" when a module
     editor has unsaved changes), then stops the server and closes the
-    window. Closing the window with unsaved changes makes the browser ask
-    to leave, and leaving stops the server (`POST /api/exit/beacon`);
-    without unsaved changes, closing the window leaves the server running.
+    window. Closing the last window of the page stops the server
+    (`POST /api/exit/beacon`); with unsaved changes, the browser first
+    asks to leave.
 
 Description
 -----------
