@@ -183,7 +183,11 @@ Arras Energy page to module page:
 
 The module page sends `ui`, `state`, `results`, and `issues` when it has
 loaded and again whenever they change, and stays usable on its own
-(keyboard shortcuts, its own pop-up messages).
+(keyboard shortcuts, its own pop-up messages). It should also ask before
+it unloads (`beforeunload`) unless it is exiting: browsers let a document
+ask only after the user interacted with it, and some count only the
+document clicked, often the module page, so closing the window then asks
+through it (decision 16.22).
 
 A module editor edits the objects of some classes of its module, not the
 whole model. When it saves a model file that holds other objects (of its
