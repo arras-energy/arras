@@ -297,16 +297,7 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
     def active_model(project:Project, editors_now:dict[str, Editor]|None=None) -> str|None:
         """The active model file of `project`: the record's `model` if it is
         in `models/`, else its first `.glm`, `.json`, or other model file"""
-        files = [x["name"] for x in project.files("models")]
-        chosen = project.record.get("model")
-        if chosen in files:
-            return chosen
-        formats = model_formats(editors_now if editors_now is not None else available())
-        for ext in formats:
-            for name in files:
-                if os.path.splitext(name)[1][1:].lower() == ext:
-                    return name
-        return None
+        return project.active_model(model_formats(editors_now if editors_now is not None else available()))
 
     def ensure_model(project:Project) -> str:
         """The active model of `project`, creating `models/NAME.glm` (loading

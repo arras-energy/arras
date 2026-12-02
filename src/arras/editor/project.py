@@ -52,6 +52,7 @@ import shutil
 import logging
 import datetime
 import importlib.metadata
+from typing import Iterable
 
 _logger = logging.getLogger(__file__)
 
@@ -195,6 +196,20 @@ class Project:
                 "ext": os.path.splitext(name)[1][1:].lower(),
                 })
         return result
+
+    def active_model(self,formats:Iterable[str]=("glm","json")) -> str|None:
+        """File name of the active model (16.15): the record's `model` if it
+        is in `models/`, else the first file of `models/` whose extension is
+        in `formats`, in the order of `formats`; `None` when there is none"""
+        files = [x["name"] for x in self.files("models")]
+        chosen = self.record.get("model")
+        if chosen in files:
+            return chosen
+        for ext in formats:
+            for name in files:
+                if os.path.splitext(name)[1][1:].lower() == ext:
+                    return name
+        return None
 
     def write(self,folder:str,name:str,data:bytes,overwrite:bool=False) -> str:
         """Write file `name` in `folder`; returns its path

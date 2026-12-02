@@ -5,17 +5,19 @@
 Syntax
 ------
 
-    arras --edit [-P|--project PROJECT] [-r|--root ROOT] [-p|--port PORT]
-                 [--host HOST] [--no-browser] [--debug]
+    arras [--edit] [-P|--project PROJECT] [-r|--root ROOT] [-p|--port PORT]
+          [--host HOST] [--no-browser] [--debug]
 
-`arras --edit` opens the Arras Energy page in a browser: a local server
+`arras` without `--run` (decision 2.1; `--edit` is optional) opens the
+Arras Energy page in a browser: a local server
 that manages *projects* (folders that collect the models, data, runs, and
 outputs of one study) and edits the active model of a project in the
 editors of its modules. A project that uses `module pypower;` edits its
 model in the editor that the `arras-pypower` distribution provides (Arras
 PyPower), whose tabs and solver buttons appear in the page. Module
-editors open only in the page: `arras --edit` does not open a file on its
-own (`UIDESIGN.md`).
+editors open only in the page: `arras` does not open a file on its own
+(`UIDESIGN.md`); `arras --run FILE|PROJECT` runs a simulation instead
+(`arras.main`).
 
 Options
 -------

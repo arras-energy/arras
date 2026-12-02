@@ -1,5 +1,5 @@
 # pylint: disable=line-too-long
-"""Command line of the Arras Energy model editor (`arras --edit`)
+"""Command line of the Arras Energy model editor (`arras`, `arras --edit`)
 
 See `arras.editor` for the syntax. `arras.main.main()` calls `main()` with
 the arguments that follow `--edit`.
@@ -7,9 +7,12 @@ the arguments that follow `--edit`.
 Examples
 --------
 
-    arras --edit
-    arras --edit -P ieee13
-    arras --edit --root ~/studies -p 8070 --no-browser
+    arras
+    arras -P ieee13
+    arras --root ~/studies -p 8070 --no-browser
+
+`arras` opens the page unless `--run` is given (`arras.main`); `--edit` is
+accepted and ignored.
 
 `arras --edit` prints the page URL, with the server's session token
 (`?token=...`, which every request must carry; `arras.editor.server`), and
@@ -210,12 +213,12 @@ def without_editor(modules:list[str]|None, available:dict[str, Editor]) -> str|N
         f"a newer version may: python -m pip install --upgrade --force-reinstall --no-deps {command}")
 
 def main(argv:list[str]|None=None) -> int:
-    """Command line entry point of `arras --edit`
+    """Command line entry point of `arras` without `--run` (and of `arras --edit`)
 
     Arguments
     ---------
-    - `argv`: the arguments that follow `--edit` (default `sys.argv[1:]`
-      without `--edit`)
+    - `argv`: the arguments of `arras` other than `--edit` (default
+      `sys.argv[1:]` without `--edit`)
 
     Returns
     -------
@@ -223,9 +226,11 @@ def main(argv:list[str]|None=None) -> int:
     """
     if argv is None:
         argv = [x for x in sys.argv[1:] if x != "--edit"]
-    parser = argparse.ArgumentParser(prog="arras --edit",
-        description="Arras Energy projects and model editors in your browser",
-        epilog="See https://arras-energy.github.io/arras/arras/editor.html for full documentation.")
+    parser = argparse.ArgumentParser(prog="arras",
+        description="Arras Energy projects and model editors in your browser (the default; --edit is optional)",
+        epilog="To run a simulation instead: arras --run FILE|PROJECT [OPTIONS] (see "
+            "https://arras-energy.github.io/arras/arras.html). See "
+            "https://arras-energy.github.io/arras/arras/editor.html for full documentation.")
     parser.add_argument("file", nargs="?", help=argparse.SUPPRESS) # removed (16.1): refused with a message
     parser.add_argument("-P", "--project", help="project to open")
     parser.add_argument("-r", "--root", default=DEFAULT_ROOT,
@@ -241,11 +246,12 @@ def main(argv:list[str]|None=None) -> int:
     logging.getLogger("werkzeug").setLevel(logging.INFO if args.debug else logging.WARNING)
     try:
         if args.file:
-            raise ValueError(f"arras --edit does not open '{args.file}' on its own: module editors open only "
-                "in the Arras Energy page; run arras --edit and add the file to a project")
+            raise ValueError(f"arras does not open '{args.file}' on its own: to run it, use arras --run "
+                f"{args.file}; module editors open only in the Arras Energy page (arras), where the file "
+                "can be added to a project")
         return serve(args.root, args.host, args.port or DEFAULT_PORT, args.project, not args.no_browser)
     except Exception as err: # pylint: disable=broad-exception-caught
         if args.debug:
             raise
-        print(f"ERROR [arras --edit]: {err}", file=sys.stderr)
+        print(f"ERROR [arras]: {err}", file=sys.stderr)
         return 1

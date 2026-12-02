@@ -199,10 +199,53 @@ def test_main_edit_dispatch(monkeypatch):
     calls = []
     monkeypatch.setattr(arras.editor.cli, "main", lambda argv: calls.append(argv) or 7)
     assert main(["--edit", "-P", "x"]) == 7
-    assert calls == [["-P", "x"]]
+    assert main(["-P", "y"]) == 7 # the editor is the default (2.1)
+    assert main([]) == 7
+    assert calls == [["-P", "x"], ["-P", "y"], []]
+    assert main(["--edit", "--run", "m.glm"]) == 1 # ARGERR
+
+def test_main_help(capsys):
+    """`arras -h` shows the editor's options and how to run a simulation"""
+    assert main(["-h"]) == 0
+    out = capsys.readouterr().out
+    assert "usage: arras" in out and "--run FILE|PROJECT" in out
+
+def test_run_project(tmp_path, monkeypatch, capsys):
+    """`arras --run PROJECT` checks and runs the project's active model from its models/
+    folder; a project that is not ready is refused (2.1)"""
+    from arras.editor.project import Workspace # pylint: disable=import-outside-toplevel
+    import arras.main # pylint: disable=import-outside-toplevel
+    root = tmp_path / "root"
+    project = Workspace(str(root)).create("p1")
+    monkeypatch.chdir(tmp_path)
+    assert main(["--run", "p1", "--root", str(root)]) == 1
+    assert "project 'p1' is not ready to run: it has no model" in capsys.readouterr().err
+    assert main(["--run", "nosuch", "--root", str(root)]) == 1
+    assert "project 'nosuch' not found" in capsys.readouterr().err
+    assert main(["--run", "p1", "--root", str(tmp_path / "none")]) == 1
+    assert "does not exist" in capsys.readouterr().err
+    project.write("models", "case.py", b"# a PYPOWER case\n")
+    project.update(model="case.py")
+    assert main(["--run", "p1", "--root=" + str(root)]) == 1
+    assert "is not a .glm or .json file" in capsys.readouterr().err
+    project.write("models", "m.glm", b'clock { starttime "2020-01-01 00:00:00 UTC"; stoptime "2020-01-01 00:00:00 UTC"; }\n')
+    project.update(model="m.glm")
+    seen = {}
+    class FakeRunner: # pylint: disable=too-few-public-methods
+        def __init__(self, *args, progress=None):
+            seen["args"], seen["cwd"], self.returncode = args, os.getcwd(), 0
+    monkeypatch.setattr(arras.runner, "Runner", FakeRunner)
+    assert main(["--run", "-D", "x=1", "p1", "-o", "out.json", "--root", str(root)]) == 0
+    models = project.resolve("models")
+    assert seen["args"] == ("-D", "x=1", "--check", os.path.join(models, "m.glm"), "-o", str(tmp_path / "out.json"))
+    assert seen["cwd"] == models
+    monkeypatch.chdir(tmp_path)
+    assert main(["--run", "p1", "p2", "--root", str(root)]) == 1
+    assert "runs one project" in capsys.readouterr().err
+    assert arras.main.run_arguments(["a.glm", "-D", "x=1"]) == (["a.glm", "-D", "x=1"], None) # files as they are
 
 def test_cli_errors(monkeypatch, tmp_path, capsys):
-    """`arras --edit FILE` is refused: module editors open only in the page (16.1)"""
+    """`arras FILE` is refused: module editors open only in the page (16.1)"""
     model = write(tmp_path / "m.glm", "module fake;\n")
     assert arras.editor.cli.main([model, "--no-browser"]) == 1
     assert "does not open" in capsys.readouterr().err
