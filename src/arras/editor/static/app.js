@@ -238,11 +238,18 @@ async function loadProjects() {
   S.projects = (await api("/api/projects")).projects;
 }
 
+// Show project `name` in the address bar without adding a history entry: a
+// tab whose history has one entry can be closed by the page (Exit)
+function setHash(name) { history.replaceState(null, "", name ? `#${enc(name)}` : location.pathname); }
+
 // Open project `name` ("" for none), after its unsaved edits are dealt with
+function go(name) { return openProject(name); }
+
 async function openProject(name) {
   if (S.project && S.project.name !== name) {
-    if (!(await leaveProject())) { location.hash = enc(S.project.name); return; }
+    if (!(await leaveProject())) { setHash(S.project.name); return; }
   }
+  setHash(name);
   if (!name) { S.project = null; S.tab = "project"; render(); return; }
   try {
     S.project = await api(`/api/projects/${enc(name)}`);
@@ -332,7 +339,7 @@ function newProject() {
   ], "Create", async (v) => {
     const data = await api("/api/projects/new", v);
     await loadProjects();
-    location.hash = enc(data.name);
+    await go(data.name);
   });
 }
 
@@ -371,7 +378,7 @@ function saveProjectAs() {
     if (!(await saveAll())) throw new Error("a module editor could not save its model");
     const copy = await api(projectApi("/copy"), { new: v.new });
     await loadProjects();
-    location.hash = enc(copy.name);
+    await go(copy.name);
   });
 }
 
@@ -387,7 +394,7 @@ function deleteProject() {
     S.project = null;
     toast(`Deleted ${name}`);
     await loadProjects();
-    location.hash = "";
+    setHash("");
     render();
   }, true);
 }
@@ -401,7 +408,7 @@ async function renameProject(value) {
     closeFrames(p.name);
     S.project = data;
     store(PROJECT_KEY, data.name);
-    history.replaceState(null, "", `#${enc(data.name)}`);
+    setHash(data.name);
     await loadProjects();
     toast(`Renamed ${p.name} to ${data.name}`);
     await activateModule(data.module, { quiet: true });
@@ -558,7 +565,7 @@ async function setRoot(root) {
   await loadProjects();
   S.browse = null;
   closeMenus();
-  history.replaceState(null, "", "#");
+  setHash("");
   toast(`Projects folder ${res.root}`);
   render();
 }
@@ -736,7 +743,7 @@ function projectActions() {
     h("div", { class: "menu" },
       h("button", { "data-menu": "open-menu", title: "Open a project of the projects folder" }, "Open ▾"),
       h("div", { id: "open-menu", class: "dropdown left", role: "menu" },
-        projects.length ? projects.map(x => h("a", { href: `#${enc(x.name)}`, class: "item", title: x.error || x.description || x.name, onclick: closeMenus },
+        projects.length ? projects.map(x => h("a", { href: `#${enc(x.name)}`, class: "item", title: x.error || x.description || x.name, onclick: (e) => { e.preventDefault(); closeMenus(); go(x.name); } },
           x.name, h("span", { class: "desc" }, x.error ? "unreadable record" : (x.description || ""))))
           : h("div", { class: "note" }, "No other project in this folder"))),
     h("button", { disabled: !p, onclick: () => guarded(saveAll), title: "Every open module editor saves its model (Ctrl+S)" }, "Save"),
@@ -759,7 +766,7 @@ function welcome() {
     h("p", { class: "muted" }, eds.length ? `Module editors installed: ${eds.map((e) => `${e.title} (module ${e.module})`).join(", ")}.`
       : "No module editor is installed."),
     S.projects.length ? h("div", { class: "project-list" }, h("h2", {}, "Projects"), S.projects.map(x =>
-      h("a", { href: `#${enc(x.name)}`, title: x.error || x.description || x.name }, x.name, h("span", { class: "desc" }, x.error ? "unreadable record" : (x.description || ""))))) : null);
+      h("a", { href: `#${enc(x.name)}`, title: x.error || x.description || x.name, onclick: (e) => { e.preventDefault(); go(x.name); } }, x.name, h("span", { class: "desc" }, x.error ? "unreadable record" : (x.description || ""))))) : null);
 }
 
 function modulesSection() {
@@ -1061,11 +1068,11 @@ function saveSettings() {
 
 const CORE = "arras";  // the globals that belong to no module, which every project has
 
-function globalInput(module, g) {
+function globalInput(module, g, locked) {
   const edits = S.globalsEdit[module] || (S.globalsEdit[module] = {});
   const value = g.name in edits ? edits[g.name] : g.value ?? "";
   const set = (v) => { if (v === (g.value ?? "")) delete edits[g.name]; else edits[g.name] = v; renderPage(); };
-  const readonly = !["PUBLIC", "REFERENCE"].includes(g.access);
+  const readonly = locked || !["PUBLIC", "REFERENCE"].includes(g.access);
   if (g.type === "enumeration" && g.keywords.length) {
     return h("select", { disabled: readonly, onchange: (e) => set(e.target.value) }, g.keywords.map(k => h("option", { value: k, selected: k === value }, k)));
   }
@@ -1117,14 +1124,16 @@ function globalsGroup() {
   const shown = info.globals.filter(g => !q || g.name.toLowerCase().includes(q) || (g.description || "").toLowerCase().includes(q));
   const filter = h("input", { type: "search", class: "globals-filter", placeholder: `Filter ${info.globals.length} globals`, value: S.globalsFilter,
     "aria-label": "Filter the globals", oninput: (e) => { S.globalsFilter = e.target.value; renderPage(); const el = $(".globals-filter"); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } } });
+  const locked = !!info.warning;  // arras.model cannot read the model: defaults, read-only
   return [...head,
+    locked ? h("div", { class: "err globals-warning" }, `models/${p.model}: ${info.warning}`) :
     h("div", { class: "hint" }, p.model ? `Values in models/${p.model}. Applying rewrites the model file with arras.model (comments and macros are not kept) and restarts the module editors.` : "Default values: the project has no model yet."),
     filter,
     h("table", { class: "globals" },
       h("thead", {}, h("tr", {}, h("th", {}, "Global"), h("th", {}, "Value"), h("th", {}, "Unit"), h("th", {}, "Description"))),
       h("tbody", {}, shown.map(g => h("tr", { class: g.name in edits ? "changed" : null },
         h("td", { class: "fname", title: `${module === CORE ? "" : `${module}::`}${g.name} (${g.type}, ${g.access.toLowerCase()})` }, g.name),
-        h("td", {}, globalInput(module, g)), h("td", { class: "muted" }, g.unit || ""), h("td", { class: "muted" }, g.description))))),
+        h("td", {}, globalInput(module, g, locked)), h("td", { class: "muted" }, g.unit || ""), h("td", { class: "muted" }, g.description))))),
     shown.length ? null : h("div", { class: "hint" }, "No global matches the filter."),
     h("div", { class: "row-buttons" },
       h("button", { class: "primary", disabled: !changed, onclick: () => applyGlobals(module) }, changed ? `Apply ${changed} change${changed > 1 ? "s" : ""}` : "Apply"),
@@ -1188,24 +1197,30 @@ function settingsPage() {
 
 // ---- exit ------------------------------------------------------------------------
 
-// Exit: stop the server and every module editor it started, after asking when
-// a module editor has unsaved changes
+// Exit: after the user confirms ("Exit without saving changes?" when a module
+// editor has unsaved changes), stop the server and every module editor it
+// started, and close the window. Browsers let a page close only a tab whose
+// history has one entry (or that a script opened): the page never adds
+// entries (setHash), and otherwise says that the tab can be closed.
 function exitServer() {
   const stop = async () => {
     S.exited = true;
-    await api("/api/exit", {});
+    try { await api("/api/exit", {}); } catch (_) { /* already stopped */ }
     closeFrames();
+    window.close();
     $("#tabs").replaceChildren();
+    $("#solvers").replaceChildren();
     $("#main").className = "";
     $("#page").hidden = false;
     $("#page").replaceChildren(h("div", { class: "card" }, h("h1", {}, "Arras Energy stopped"),
-      h("p", { class: "muted" }, "Run arras --edit to start it again.")));
+      h("p", { class: "muted" }, "You can close this tab. Run arras --edit to start Arras Energy again.")));
   };
   const dirty = [...S.frames.values()].filter(f => f.state && f.state.dirty);
-  if (!dirty.length) return guarded(stop);
   const dlg = $("#dialog"), form = $("#dialog-form");
-  form.replaceChildren(h("h2", {}, "Exit without saving changes?"),
-    h("p", {}, `${dirty.map(f => `${f.title} (${f.file})`).join(", ")} ${dirty.length > 1 ? "have" : "has"} unsaved changes, which are lost.`),
+  form.replaceChildren(h("h2", {}, dirty.length ? "Exit without saving changes?" : "Exit Arras Energy?"),
+    h("p", {}, dirty.length
+      ? `${dirty.map(f => `${f.title} (${f.file})`).join(", ")} ${dirty.length > 1 ? "have" : "has"} unsaved changes, which are lost.`
+      : "This stops the Arras Energy server and every module editor it started, and closes this window."),
     h("div", { class: "buttons" },
       h("button", { type: "button", class: "primary", onclick: () => dlg.close() }, "No"),
       h("button", { type: "button", class: "primary danger-fill", onclick: () => { dlg.close(); guarded(stop); } }, "Yes")));
@@ -1262,7 +1277,7 @@ async function start() {
   let first = decodeURIComponent(location.hash.slice(1));
   if (!first) {
     const last = recall(PROJECT_KEY, null);
-    if (last && S.projects.some(p => p.name === last)) { first = last; history.replaceState(null, "", `#${enc(last)}`); }
+    if (last && S.projects.some(p => p.name === last)) first = last;
   }
   await openProject(first);
   // file lists change when the text editor (another tab) saves

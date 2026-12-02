@@ -67,11 +67,11 @@ The page follows `UIDESIGN.md` (decisions 16.14 to 16.22):
     the display precision of every unit that the module's classes use,
     data import, and agents.
 
-  - *Exit* asks "Exit without saving changes?" when a module editor has
-    unsaved changes; closing the window then makes the browser ask to
-    leave, and leaving stops the server (`POST /api/exit/beacon`).
-    Without unsaved changes, *Exit* stops at once and closing the window
-    leaves the server running.
+  - *Exit* asks first ("Exit without saving changes?" when a module
+    editor has unsaved changes), then stops the server and closes the
+    window. Closing the window with unsaved changes makes the browser ask
+    to leave, and leaving stops the server (`POST /api/exit/beacon`);
+    without unsaved changes, closing the window leaves the server running.
 
 Description
 -----------
@@ -606,7 +606,9 @@ def module_info(path:str|None, module:str) -> dict[str, Any]:
     - `dict`: `globals`, a list of `{name, type, unit, value, keywords,
       description, access}` (`name` without the `MODULE::` prefix), in the
       module's order; `units`, the sorted units of the properties of the
-      module's classes; `classes`, the module's class names
+      module's classes; `classes`, the module's class names; `warning`,
+      set when `arras.model` cannot read the model: the globals then have
+      their defaults (`set_globals()` would fail on the same model)
 
     Exceptions
     ----------

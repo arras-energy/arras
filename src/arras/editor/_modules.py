@@ -29,10 +29,18 @@ def info(path:str|None, module:str) -> dict:
     # pylint: disable=import-outside-toplevel
     from arras.module import Module
     from arras.exceptions import ArrasException
+    warning = None
     try:
         model = _model(path, module)
     except (ArrasException, OSError) as err:
-        return {"error": f"cannot read module '{module}'" + (f" in '{path}'" if path else "") + f": {err}"}
+        if not path:
+            return {"error": f"cannot read module '{module}': {err}"}
+        # the model cannot be read: show the defaults, which cannot be applied to it
+        warning = f"arras.model cannot read the model, so these are the default values and cannot be changed here: {err}"
+        try:
+            model = _model(None, module)
+        except (ArrasException, OSError) as err2:
+            return {"error": f"cannot read module '{module}': {err2}"}
     prefix = "" if module == CORE else f"{module}::"
     found = []
     for name in model.globals:
@@ -44,13 +52,13 @@ def info(path:str|None, module:str) -> dict:
             "value": value[1:-1] if value and value.startswith('"') and value.endswith('"') else value,
             "keywords": list(var.keywords), "description": var.description or "", "access": var.access})
     if module == CORE:
-        return {"globals": found, "units": [], "classes": [], "error": None}
+        return {"globals": found, "units": [], "classes": [], "warning": warning, "error": None}
     mod = Module.find(module)
     classes = list(mod.classes) if mod else [x for x in model.classes.values() if x.module == module]
     if not classes and not found:
         return {"error": f"no installed distribution provides module '{module}'"}
     units = sorted({str(p.unit) for c in classes for p in c.properties() if p.unit}, key=str.lower)
-    return {"globals": found, "units": units, "classes": [c.name for c in classes], "error": None}
+    return {"globals": found, "units": units, "classes": [c.name for c in classes], "warning": warning, "error": None}
 
 def set_globals(path:str, module:str, values:dict) -> dict:
     """@private Set globals `MODULE::NAME` of the model at `path` and write it"""

@@ -255,3 +255,4 @@ pre.log { font-family: var(--mono); font-size: 12px; background: var(--panel); b
 .globals-tabs { margin: 6px 0 4px; }
 .globals-tabs .changed-count { background: #c27c0e; color: #fff; border-radius: 8px; padding: 0 5px; }
 .globals-filter { margin: 4px 0 6px; width: 18em; }
+.globals-warning { background: #fde8e6; color: var(--err); padding: 6px 10px; border-radius: 5px; margin: 6px 0; font-size: 12px; }

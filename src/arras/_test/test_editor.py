@@ -272,6 +272,15 @@ def test_module_info_and_globals(tmp_path, fakemod):
     with pytest.raises(EditorError, match="no installed distribution provides module .nomodule."):
         arras.editor.module_info(path, "nomodule")
 
+def test_module_info_unreadable(tmp_path, fakemod):
+    """A model that arras.model refuses gives the defaults with a warning, for every tab"""
+    path = write(tmp_path / "m.glm", "module fakemod { gain 2; }\nobject nosuchclass { }\n")
+    for module in ("fakemod", "arras"):
+        info = arras.editor.module_info(path, module)
+        assert info["warning"] and "cannot read the model" in info["warning"] and info["globals"]
+    assert arras.editor.module_info(path, "fakemod")["globals"][0]["value"] == "+1 V" # the default
+    assert arras.editor.module_info(write(tmp_path / "ok.glm", "module fakemod;\n"), "fakemod")["warning"] is None
+
 def test_remove_module(tmp_path, fakemod):
     """`remove_module()` lists, then deletes, the objects that need a module and their dependents (16.17)"""
     from arras.model import Model # pylint: disable=import-outside-toplevel
