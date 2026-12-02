@@ -13,6 +13,8 @@ const STANDARD_TABS = [
   ["settings", "Settings", "Module settings, globals, display precision, data import, and agents"],
 ];
 const SAVE_TIMEOUT = 300000;  // ms a module editor may take to save (save_model() limit, 300 s)
+const READY_TIMEOUT = 60000;  // ms a module editor page may take to load (EditorServers.STARTUP_TIMEOUT)
+const PROGRESS_KEEP = { done: 4000, error: 10000 };  // ms a finished status stays in the top bar
 const SETTINGS_KEY = "arras.settings", ROOTS_KEY = "arras.roots", PROJECT_KEY = "arras.project";
 const AGENT_DEFAULTS = { agent: "claude", keySource: "default", key: "", keyFile: "" };
 const AGENT_NAMES = { claude: "Claude (Anthropic)" };
@@ -39,6 +41,8 @@ const S = {
   resView: {},         // Results table title -> "plot" when its plot is shown instead of its rows
   nextId: 1,
   replies: new Map(),  // command id -> {resolve, reject, timer}
+  progress: null,      // top bar progress: {text, status: busy|done|error, step?, total?, started}
+  loading: 0,          // number of the project load in progress (a newer load stops an older one)
 };
 
 // ---- helpers ---------------------------------------------------------------
@@ -114,6 +118,59 @@ function loadSettings() {
   return { precision: s.precision || {}, dropna: s.dropna || "", agent: { ...AGENT_DEFAULTS, ...(s.agent || {}) } };
 }
 
+// ---- progress (top bar) ------------------------------------------------------
+// One status in the top bar, after the solvers: loading a project, its modules,
+// and their editors, and running a solver. While busy it shows a pulsing dot,
+// the step (with a bar) when there are several, and the elapsed time; when
+// finished it shows done (or failed) for a few seconds.
+
+let progressTimer = null, progressTick = null;
+function progress(text, { status = "busy", step, total } = {}) {
+  clearTimeout(progressTimer);
+  const started = status === "busy" && S.progress && S.progress.status === "busy" ? S.progress.started : Date.now();
+  S.progress = { text, status, step, total, started };
+  if (status === "busy") {
+    if (!progressTick) progressTick = setInterval(renderProgress, 1000);
+  } else {
+    clearInterval(progressTick); progressTick = null;
+    progressTimer = setTimeout(() => { S.progress = null; renderProgress(); }, PROGRESS_KEEP[status] || PROGRESS_KEEP.done);
+  }
+  renderProgress();
+}
+
+function renderProgress() {
+  const el = $("#progress"), p = S.progress;
+  el.hidden = !p;
+  if (!p) return;
+  el.className = `progress ${p.status}`;
+  const secs = Math.round((Date.now() - p.started) / 1000);
+  const several = p.total > 1 && p.status === "busy";
+  el.title = p.text;
+  el.replaceChildren(...[
+    h("span", { class: "dot" }, p.status === "busy" ? "●" : p.status === "done" ? "✓" : "✕"),
+    several ? h("span", { class: "bar" }, h("span", { style: `width:${Math.round(100 * (p.step - 1) / p.total)}%` })) : null,
+    h("span", { class: "ptext" }, several ? `${p.step}/${p.total} ` : "", p.text),
+    p.status === "busy" && secs >= 2 ? h("span", { class: "elapsed" }, `${secs} s`) : null].filter(Boolean));
+}
+
+// Solver progress: started when a solver is clicked or the module reports it
+// busy, finished when it is no longer busy or the module sends its results
+function solveStarted(f, label) {
+  f.solving = label;
+  f.solved = null;
+  progress(`${f.title}: ${label}`);
+}
+
+function solveFinished(f, failed) {
+  const label = f.solving || f.solved;
+  if (!label) return;
+  f.solving = null;
+  f.solved = label;  // results that arrive after it went idle can still say it failed
+  clearTimeout(f.solvedTimer);
+  f.solvedTimer = setTimeout(() => { f.solved = null; }, PROGRESS_KEEP.error);
+  progress(`${f.title}: ${label} ${failed ? "failed" : "done"}`, { status: failed ? "error" : "done" });
+}
+
 // ---- dialog ----------------------------------------------------------------
 
 // Show a modal form; `fields` build the inputs, `submit(values)` may throw to
@@ -165,10 +222,14 @@ function settingsMessage() {
   return { type: "settings", precision: s.precision, dropna: s.dropna, agent: s.agent };
 }
 
-// Open (or show) the editor of `module` for the active model of the open project
-async function openFrame(module) {
+// Open the editor of `module` for the active model of the open project (or
+// reuse its frame), and make it the active frame unless `activate` is false.
+// `frame.loaded` resolves when its page is ready: when an embedded page sends
+// `ui`, or when the frame of an editor with its own page has loaded.
+async function openFrame(module, { activate = true } = {}) {
   const p = S.project;
   const res = await api("/api/editor/open", { project: p.name, module, parent: location.origin });
+  if (!S.project || S.project.name !== p.name) throw new Error(`project ${p.name} is no longer open`);
   const key = frameKey(p.name, res.file, module);
   let frame = S.frames.get(key);
   if (!frame) {
@@ -176,11 +237,19 @@ async function openFrame(module) {
     const el = h("iframe", { class: "editor-frame", src: url, title: res.title, allow: "clipboard-write" });
     frame = { key, el, origin: new URL(url).origin, project: p.name, file: res.file, module, title: res.title,
       embeds: res.embeds, ui: null, state: null, results: null, issues: [], height: 0 };
+    frame.loaded = new Promise((resolve) => { frame.markLoaded = resolve; });
+    if (!res.embeds) el.addEventListener("load", () => frame.markLoaded(true), { once: true });
+    el.hidden = !activate;
     S.frames.set(key, frame);
     $("#frames").append(el);
   }
-  S.active = key;
+  if (activate) S.active = key;
   return frame;
+}
+
+// Wait until `frame` is ready; false when it is not within READY_TIMEOUT
+function frameLoaded(frame) {
+  return Promise.race([frame.loaded, new Promise((resolve) => setTimeout(() => resolve(false), READY_TIMEOUT))]);
 }
 
 function closeFrames(projectName) {
@@ -199,17 +268,29 @@ window.addEventListener("message", (ev) => {
   if (!frame || ev.origin !== frame.origin || !m || m.arras !== PROTOCOL) return;
   const isActive = frame.key === S.active;
   switch (m.type) {
-    case "ui":
+    case "ui": {
+      const wasBusy = !!(frame.ui && frame.ui.solvers.some(s => s.busy));
       frame.ui = { tabs: m.tabs || [], solvers: m.solvers || [], units: m.units || [], settings: !!m.settings,
         agent: !!m.agent, agents: m.agents || null };
+      const busy = frame.ui.solvers.find(s => s.busy);
+      if (busy && !wasBusy && !frame.solving) solveStarted(frame, busy.title);
+      else if (!busy && wasBusy) solveFinished(frame, false);
       if (!frame.ready) {
         frame.ready = true;
+        frame.markLoaded(true);
         post(frame, settingsMessage());
         if (isActive) { render(); showTab(S.tab); return; }
       }
       break;
+    }
     case "state": frame.state = m; break;
-    case "results": frame.results = m.results || null; break;
+    case "results":
+      frame.results = m.results || null;
+      if (frame.solving || frame.solved) {
+        solveFinished(frame, !!(frame.results && frame.results.status === "fail"));
+        frame.solved = null;
+      }
+      break;
     case "issues": frame.issues = m.issues || []; break;
     case "height": frame.height = Math.max(0, Math.round(m.height || 0)); break;
     case "tab": if (isActive && m.page) { S.tab = m.page; } break;
@@ -250,11 +331,13 @@ async function openProject(name) {
     if (!(await leaveProject())) { setHash(S.project.name); return; }
   }
   setHash(name);
-  if (!name) { S.project = null; S.tab = "project"; render(); return; }
+  if (!name) { S.loading++; S.project = null; S.tab = "project"; render(); return; }
+  progress(`Loading project ${name}`);
   try {
     S.project = await api(`/api/projects/${enc(name)}`);
   } catch (err) {
     S.project = null;
+    progress(`Project ${name} not loaded: ${err.message}`, { status: "error" });
     toast(err.message, true);
     render();
     return;
@@ -262,7 +345,77 @@ async function openProject(name) {
   store(PROJECT_KEY, name);
   S.info = {}; S.infoError = {}; S.globalsEdit = {}; S.globalsTab = null; S.globalsFilter = "";
   render();
-  await activateModule(S.project.module, { quiet: true });
+  await loadModules();
+}
+
+// Load the modules of the open project so that they are available at once:
+// install the distribution of each module that its active model uses (or its
+// record lists) when none is installed and installs are on (POST
+// .../modules/import), then open the editor of the active module and of every
+// other module whose editor edits the active model, each in its own frame, so
+// that choosing one of them in the module dropdown shows it at once. Each step
+// and the final status (done, or the problems) show in the top bar.
+async function loadModules() {
+  const load = ++S.loading;
+  let p = S.project;
+  if (!p) return;
+  const name = p.name;
+  const stale = () => load !== S.loading || !S.project || S.project.name !== name;
+  const problems = [];
+  const toOpen = () => {
+    const model = (p.folders.models || []).find(f => f.name === p.model);
+    const edits = new Set(model ? model.editors : []);
+    return p.modules.filter(m => m.editor && (m.name === p.module || (m.used && edits.has(m.name))))
+      .sort((a, b) => (b.name === p.module) - (a.name === p.module));  // the active module first
+  };
+  // 1. modules without an installed distribution
+  const missing = p.modules.filter(m => !m.installed);
+  const imports = S.meta.installs ? missing : [];
+  if (!S.meta.installs) problems.push(...missing.map(m => `module ${m.name} is not installed (module installs are off)`));
+  let step = 0, total = imports.length + toOpen().length;
+  for (const m of imports) {
+    progress(`Loading ${name}: installing module ${m.name}`, { step: ++step, total });
+    try { S.project = p = await api(projectApi("/modules/import"), { module: m.name }); }
+    catch (err) { problems.push(`module ${m.name}: ${err.message}`); }
+    if (stale()) return;
+  }
+  if (imports.length) {
+    S.meta = await api("/api/meta").catch(() => S.meta);  // newly installed editors
+    if (stale()) return;
+    render();
+  }
+  // 2. the module editors of the active model, the active module's first
+  const opens = toOpen();
+  total = step + opens.length;
+  const activeRow = p.modules.find(m => m.name === p.module);
+  if (!activeRow || !activeRow.editor) {
+    S.active = null;
+    if (S.tab !== "project" && !STANDARD_TABS.some(([id]) => id === S.tab)) S.tab = "project";
+    render();
+  }
+  let opened = 0;
+  for (const m of opens) {
+    const active = m.name === p.module;
+    progress(`Loading ${name}: starting ${m.title} (module ${m.name})`, { step: ++step, total });
+    try {
+      const frame = await openFrame(m.name, { activate: active });
+      if (stale()) return;
+      render();
+      if (await frameLoaded(frame)) opened++;
+      else problems.push(`${m.title} did not finish loading`);
+    } catch (err) {
+      if (active) S.active = null;
+      problems.push(`${m.title}: ${err.message}`);
+    }
+    if (stale()) return;
+  }
+  render();
+  if (problems.length) {
+    progress(`Loaded ${name} with ${problems.length} problem${problems.length > 1 ? "s" : ""}: ${problems.join("; ")}`, { status: "error" });
+    toast(problems.join("; "), true);
+  } else {
+    progress(`Loaded ${name}${opened ? `, ${opened} module editor${opened > 1 ? "s" : ""}` : ""}: done`, { status: "done" });
+  }
 }
 
 function setProject(data) {
@@ -314,10 +467,18 @@ async function activateModule(module, { quiet = false } = {}) {
     render();
     return;
   }
+  const fresh = ![...S.frames.values()].some(f => f.project === p.name && f.module === module);
+  if (fresh) progress(`Starting ${row.title} (module ${module})`);
   try {
-    await openFrame(module);
+    const frame = await openFrame(module);
+    render();
+    if (fresh) {
+      const ok = await frameLoaded(frame);
+      progress(ok ? `${row.title} loaded: done` : `${row.title} did not finish loading`, { status: ok ? "done" : "error" });
+    }
   } catch (err) {
     S.active = null;
+    if (fresh) progress(`${row.title} not loaded: ${err.message}`, { status: "error" });
     toast(err.message, true);
   }
   render();
@@ -327,7 +488,7 @@ async function activateModule(module, { quiet = false } = {}) {
 async function reloadEditors() {
   closeFrames(S.project.name);
   await reloadProject();
-  await activateModule(S.project.module, { quiet: true });
+  await loadModules();
 }
 
 // ---- project actions (Project tab, UIDESIGN.md item 2) ------------------------
@@ -411,7 +572,7 @@ async function renameProject(value) {
     setHash(data.name);
     await loadProjects();
     toast(`Renamed ${p.name} to ${data.name}`);
-    await activateModule(data.module, { quiet: true });
+    await loadModules();
   } catch (err) {
     toast(err.message, true);
     renderChrome();
@@ -459,8 +620,8 @@ function newModel() {
     const file = `${v.base}.${fmt}`;
     const data = await api(projectApi("/models/new"), { file, editor: module, template: template || "" });
     closeFrames(S.project.name);  // the active model changed
-    setProject(data);
-    await activateModule(module || data.module, { quiet: !module || module === data.module });
+    setProject(module && module !== data.module ? await api(projectApi("/active"), { module }) : data);
+    await loadModules();
   });
 }
 
@@ -469,7 +630,7 @@ async function setActiveModel(file) {
   if (dirtyFrames().length && !(await leaveProjectFrames())) return;
   closeFrames(S.project.name);
   setProject(await api(projectApi("/active"), { model: file }));
-  await activateModule(S.project.module, { quiet: true });
+  await loadModules();
 }
 
 // Save or discard the open editors' edits before they stop; false to cancel
@@ -491,7 +652,7 @@ function renameFile(file) {
   ], "Rename", async (v) => {
     if (S.folder === "models") closeFrames(S.project.name);
     setProject(await api(projectApi("/rename"), { folder: S.folder, file, new: v.new }));
-    if (S.folder === "models") await activateModule(S.project.module, { quiet: true });
+    if (S.folder === "models") await loadModules();
   });
 }
 
@@ -499,7 +660,7 @@ function removeFile(file) {
   dialog(`Delete ${file}?`, [h("p", {}, `This permanently deletes ${S.folder}/${file}.`)], "Delete", async () => {
     if (S.folder === "models") closeFrames(S.project.name);
     setProject(await api(projectApi("/remove"), { folder: S.folder, file }));
-    if (S.folder === "models") await activateModule(S.project.module, { quiet: true });
+    if (S.folder === "models") await loadModules();
   }, true);
 }
 
@@ -531,7 +692,7 @@ async function removeModule(module) {
     closeFrames(p.name);
     setProject(res);
     toast(`Removed module ${module} from ${p.name}`);
-    await activateModule(S.project.module, { quiet: true });
+    await loadModules();
     return null;
   };
   try {
@@ -659,7 +820,7 @@ function renderSolvers(f) {
     const caret = h("span", { class: "caret" }, s.busy ? "●" : "▾");
     if (!s.items) {
       return h("button", { class: "primary" + (s.busy ? " solving" : ""), disabled: !!s.disabled || !!s.busy, title: s.tooltip || null,
-        onclick: () => post(f, { type: "solve", solver: s.id, item: null }) }, s.title);
+        onclick: () => { solveStarted(f, s.title); post(f, { type: "solve", solver: s.id, item: null }); } }, s.title);
     }
     const id = `solver-menu-${s.id}`;
     let group = null;
@@ -667,7 +828,7 @@ function renderSolvers(f) {
     for (const it of s.items) {
       if (it.group && it.group !== group) { group = it.group; items.push(h("div", { class: "sep" }, group)); }
       items.push(h("button", { role: "menuitem", disabled: !!it.disabled, title: it.tooltip || null,
-        onclick: () => { closeMenus(); post(f, { type: "solve", solver: s.id, item: it.id }); } }, it.title));
+        onclick: () => { closeMenus(); solveStarted(f, `${s.title} · ${it.title}`); post(f, { type: "solve", solver: s.id, item: it.id }); } }, it.title));
     }
     return h("div", { class: "menu" },
       h("span", { class: "btn-wrap", title: s.tooltip || null },
@@ -1213,6 +1374,9 @@ function exitServer() {
     window.close();
     $("#tabs").replaceChildren();
     $("#solvers").replaceChildren();
+    S.loading++;
+    clearInterval(progressTick); clearTimeout(progressTimer);
+    S.progress = null; renderProgress();
     $("#main").className = "";
     $("#page").hidden = false;
     $("#page").replaceChildren(h("div", { class: "card" }, h("h1", {}, "Arras Energy stopped"),
