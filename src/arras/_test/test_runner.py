@@ -516,21 +516,21 @@ def test_message_flags():
     assert runner.stderr == []
 
 def test_main(glm, capsys):
-    assert main(["-D", "strictnames=FALSE", "-D", "XVALUE=2", glm, "-v"]) == exitcodes.SUCCESS
+    assert main(["--run", "-D", "strictnames=FALSE", "-D", "XVALUE=2", glm, "-v"]) == exitcodes.SUCCESS
     err = capsys.readouterr().err
     assert "simulation ended after 3 time step(s)" in err
-    assert main(["--nosuch"]) == exitcodes.ARGERR
+    assert main(["--run", "--nosuch"]) == exitcodes.ARGERR
     assert "'--nosuch' is not supported" in capsys.readouterr().err
     model = make('object thing { name "a"; on_sync "echo hello"; }', stop="2020-01-01 00:00:00 UTC")
     model.write_glm(glm)
-    assert main([glm]) == exitcodes.SUCCESS
+    assert main([glm, "--run"]) == exitcodes.SUCCESS
     assert capsys.readouterr().out == "hello\n"
 
 def test_main_exception(monkeypatch, capsys):
     def broken(*args, **kwargs):
         raise RunnerError("bad")
     monkeypatch.setattr(arras.runner, "Runner", broken)
-    assert main([]) == exitcodes.EXCEPTION
+    assert main(["--run"]) == exitcodes.EXCEPTION
     assert "EXCEPTION" in capsys.readouterr().err
 
 #

@@ -1,13 +1,27 @@
 """Arras Energy
 
-Syntax: `arras [OPTIONS ...] FILE1 [FILE2 [...]] [OPTIONS ...]`
+Syntax:
 
-The `arras` command reads the model files named on the command line and
-solves the quasi-steady time series in Python with `arras.runner.Runner`;
-it does not run `gridlabd`. Arguments are processed in order.
+    arras [--edit] [EDITOR OPTIONS ...]
+    arras --run [OPTIONS ...] FILE1 [FILE2 [...]] [OPTIONS ...]
+    arras --run [OPTIONS ...] PROJECT [--root ROOT] [OPTIONS ...]
 
-Command-line options
---------------------
+Without `--run`, the `arras` command opens the Arras Energy page in a
+browser (see `arras.editor`; `--edit` is optional). With `--run`, it reads
+the model files named on the command line and solves the quasi-steady time
+series in Python with `arras.runner.Runner`; it does not run `gridlabd`.
+Arguments are processed in order.
+
+A `--run` argument that is neither an existing file nor a `.glm` or
+`.json` file name names a project in the projects folder (`--root ROOT`,
+default `~/arras-projects` or the `ARRAS_PROJECTS` environment variable):
+the project's active model is checked and run from its `models/` folder.
+The project must be ready to run: it exists, and its active model is a
+`.glm` or `.json` file that loads and passes the check (see
+`arras.main.project_model()`).
+
+Command-line options (with `--run`)
+-----------------------------------
 -  `FILE.glm`, `FILE.json`: Reads a model file
 -  `--define|-D NAME=VALUE`: Defines or sets a global variable
 -  `--output|-o FILE`: Saves the model to FILE (`.glm` or `.json`) when the run ends
@@ -19,8 +33,7 @@ Command-line options
 -  `--warn|-w`: Toggles display of warning messages
 -  `--debug`: Toggles display of debug messages
 
--  `--edit [FILE] [OPTIONS]`: Opens the Arras Energy model editor in a browser
-   instead of running a simulation (see `arras.editor`)
+-  `--root ROOT`: Projects folder of a `PROJECT` argument
 
 Other gridlabd options are not supported (exit code `arras.exitcodes.ARGERR`).
 See `arras.runner` for the simulation, the event handlers that give objects

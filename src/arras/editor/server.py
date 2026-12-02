@@ -10,22 +10,55 @@ tools' pages mounted at `/data/`, `/run/`, and `/output/`.
 API
 ---
 
+When the app is created with a `token` (`arras --edit` always makes one),
+every request must carry it: as the `token` query parameter of the page URL
+that `arras --edit` prints and opens, which sets the session cookie
+(`token_cookie()`, HttpOnly, SameSite=Strict) and is redirected to the same
+URL without the token, then as that cookie; other requests get status 403.
+
 All `POST` requests must carry the header `X-Arras: 1` and a JSON body
 (except `upload`, which is `multipart/form-data`); errors return
 `{"error": message}` with status 400 (or 403/404).
 
-  - `GET /api/meta`: `application` (`arras`), `version`, `root`, `tools`
+  - `GET /api/meta`: `application` (`arras`), `version`, `protocol` (the
+    page protocol, `arras.editor.PROTOCOL`), `exit_token` (for
+    `/api/exit/beacon`), `root`, `home`, `tools`
     (`arras.editor.servers.TOOLS`), `folders` (`arras.editor.project.FOLDERS`),
     `model_formats`, `text_formats`, `editors` (`Editor.to_dict()` of each
     installed module editor), `installs` (whether module installs are on)
+  - `POST /api/root`: `{"root"}` -> `{"root"}`: use another projects folder
+    (created if missing); stops every editor server
+  - `POST /api/folders`: `{"path"?}` -> `{"path", "parent", "folders",
+    "projects"}`: the subfolders of a folder on the server machine (default
+    the projects folder), for the projects folder chooser; `projects` counts
+    the subfolders that are projects
   - `GET /api/projects`: `{"projects": [record, ...]}`
   - `POST /api/projects/new`: `{"name", "description"?}` -> project
   - `GET /api/projects/<name>`: project (`Project.to_dict()`; each file of
     `models` also has `modules`, the modules it uses, `editors`, the modules
     whose editors open it, and `missing`, the modules no installed
-    distribution provides)
+    distribution provides; `model` is the active model file and `module`
+    the active module, or `null`; `modules` lists the project's modules,
+    each `{name, added, used, installed, distribution, version, editor,
+    title, embeds, hint}`)
   - `POST /api/projects/<name>/update`: `{"description"}` -> project
+  - `POST /api/projects/<name>/rename-project`: `{"new"}` -> project (stops
+    the project's editor servers)
+  - `POST /api/projects/<name>/copy`: `{"new"}` -> the new project
   - `POST /api/projects/<name>/delete`: `{"confirm": name}` -> `{"deleted": name}`
+  - `POST /api/projects/<name>/active`: `{"model"?, "module"?}` -> project
+  - `POST /api/projects/<name>/modules/add`: `{"module"}` -> project (installs
+    the module's distribution when it is missing and installs are on;
+    creates the active model `models/NAME.glm` when the project has none)
+  - `POST /api/projects/<name>/modules/remove`: `{"module", "confirm"?}` ->
+    `{"confirm": true, "objects": {file: [names]}}` when objects need the
+    module and `confirm` is not set; otherwise project, after deleting them
+    (`arras.editor.remove_module()`) and stopping the project's editors
+  - `GET /api/projects/<name>/globals?module=M`: `arras.editor.module_info()`
+    of the active model (`M` `arras`: the globals that belong to no module)
+  - `POST /api/projects/<name>/globals`: `{"module", "values"}` -> the new
+    `module_info()`, after `arras.editor.set_globals()` on the active model
+    (stops the project's editors)
   - `POST /api/projects/<name>/upload`: form fields `folder`, `overwrite`?,
     files `file` (one or more) -> project
   - `POST /api/projects/<name>/rename`: `{"folder", "file", "new"}` -> project
@@ -39,12 +72,22 @@ All `POST` requests must carry the header `X-Arras: 1` and a JSON body
   - `POST /api/projects/<name>/text/check`: `{"folder", "file"}` -> `{"ok",
     "objects", "modules", "problems", "error"}` (`arras.editor._check`)
   - `POST /api/modules/install`: `{"module"}` -> `{"installed": bool, "editors"}`
-  - `POST /api/editor/open`: `{"project", "file", "module"}` -> `{"url", "port"}`
+  - `POST /api/editor/open`: `{"project", "module", "file"?, "parent"?}`
+    (`file` default the active model; `parent` the page origin) -> `{"url",
+    "embed_url", "embeds", "port", "module", "title", "file"}`
   - `GET /api/editor`: `{"running": [{"project", "file", "module", "title", "url", "port"}, ...]}`
-  - `POST /api/editor/stop`: `{"project", "file", "module"?}` -> `{"stopped": bool}`
+  - `POST /api/editor/stop`: `{"project", "file"?, "module"?}` -> `{"stopped": bool}`
+    (without `file`, every editor server of the project)
   - `POST /api/exit`: stop the editor servers and the page server
+  - `POST /api/exit/beacon`: `{"token"}` (`exit_token` of `/api/meta`) ->
+    `{"exit": true}`: what the page sends with `navigator.sendBeacon()` when
+    the user closes or leaves its window (after the browser asked); stops
+    the servers after `EXIT_GRACE` seconds unless another request comes
+    first (a reload). It needs no `X-Arras` header (a beacon cannot send
+    one), but its JSON body must carry the token, which only the page can
+    read
 
-Pages: `/` (projects), `/text/?project=P&folder=F&file=NAME` (text editor),
+Pages: `/` (the Arras Energy page), `/text/?project=P&folder=F&file=NAME` (text editor),
 and the planned tools at `/data/`, `/run/`, `/output/`.
 
 Security
@@ -64,14 +107,18 @@ import json
 import signal
 import atexit
 import logging
+import hashlib
+import secrets
 import threading
 import subprocess
+import urllib.parse
 import importlib.metadata
 
-from flask import Flask, jsonify, request, send_from_directory, abort
+from flask import Flask, Response, jsonify, redirect, request, send_from_directory, abort
 
-from arras.editor import Editor, EditorError, editors, editors_for, model_modules
-from arras.editor.project import Workspace, ProjectError, FOLDERS
+from arras.editor import (Editor, EditorError, PROTOCOL, editors, editors_for, model_modules,
+    module_info, set_globals, remove_module)
+from arras.editor.project import Workspace, Project, ProjectError, FOLDERS, check_name
 from arras.editor.servers import TOOLS, EditorServers
 
 _logger = logging.getLogger(__file__)
@@ -87,6 +134,10 @@ TEXT_LIMIT = 8 * 1024 * 1024
 
 CHECK_TIMEOUT = 120
 """Seconds a text editor check may take"""
+
+EXIT_GRACE = 3.0
+"""Seconds `POST /api/exit/beacon` waits before it stops the server; any
+other request in that time (the page reloading) cancels it"""
 
 MAX_UPLOAD = 512 * 1024 * 1024
 """Largest accepted upload request, in bytes"""
@@ -107,6 +158,13 @@ def _version() -> str:
 def _module_installed(module:str) -> bool:
     return any(True for _ in importlib.metadata.entry_points(group="arras.modules", name=module))
 
+def _distribution(module:str) -> tuple[str|None, str|None]:
+    """(name, version) of the distribution that provides `module`, or (None, None)"""
+    for entry in importlib.metadata.entry_points(group="arras.modules", name=module):
+        dist = getattr(entry, "dist", None)
+        return (dist.name, dist.version) if dist else (f"arras-{module}", None)
+    return None, None
+
 def model_formats(available:dict[str, Editor]) -> list[str]:
     """Model file extensions: `glm`, `json`, and those of the module editors"""
     result = ["glm", "json"]
@@ -114,7 +172,14 @@ def model_formats(available:dict[str, Editor]) -> list[str]:
         result.extend(x for x in editor.formats if x not in result)
     return result
 
-def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorServers|None=None) -> Flask:
+def token_cookie(token:str) -> str:
+    """Name of the session cookie for `token`: `arras_` and the first 12 hex
+    digits of the SHA-256 of the token (browsers share `localhost` cookies
+    across ports, so each server has its own cookie)"""
+    return "arras_" + hashlib.sha256(token.encode()).hexdigest()[:12]
+
+def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorServers|None=None,
+        token:str|None=None) -> Flask:
     """Create the page application
 
     Arguments
@@ -124,25 +189,35 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
     - `shutdown`: function called by `POST /api/exit` after the editor
       servers are stopped (default: raise `SIGINT` in the server process)
     - `servers`: editor server manager (default: a new `EditorServers`)
+    - `token`: session token every request must carry (the `token` query
+      parameter of the page URL, then the session cookie it sets), or `None`
+      for none (tests)
 
     Returns
     -------
     - `Flask`: the application; `app.config["WORKSPACE"]` is the
-      `Workspace` and `app.config["SERVERS"]` the `EditorServers`;
-      `app.config["EDITORS"]` is a function returning the module editors
-      (default `arras.editor.editors()`; tests replace it)
+      `Workspace` (replaced by `POST /api/root`) and `app.config["SERVERS"]`
+      the `EditorServers`; `app.config["EDITORS"]` is a function returning
+      the module editors (default `arras.editor.editors()`; tests replace it)
     """
     # pylint: disable=too-many-locals,too-many-statements
     app = Flask(__name__, static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD
     app.json.sort_keys = False # keep FOLDERS and TOOLS in workflow order
-    workspace = Workspace(root)
     servers = servers or EditorServers()
     atexit.register(servers.stop_all)
-    app.config["WORKSPACE"] = workspace
+    app.config["WORKSPACE"] = Workspace(root)
     app.config["SERVERS"] = servers
     app.config["SHUTDOWN"] = shutdown or _shutdown
     app.config["EDITORS"] = editors
+    app.config["EXIT_GRACE"] = EXIT_GRACE
+    exit_token = secrets.token_urlsafe(16)
+    pending_exit = {"timer": None}
+    cookie = token_cookie(token) if token is not None else None
+
+    def _set_token(res):
+        res.set_cookie(cookie, token, httponly=True, samesite="Strict", path="/")
+        return res
 
     from arras.editor._stub import blueprints # pylint: disable=import-outside-toplevel
     for bp in blueprints():
@@ -151,12 +226,35 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
     def available() -> dict[str, Editor]:
         return app.config["EDITORS"]()
 
+    def workspace() -> Workspace:
+        return app.config["WORKSPACE"]
+
     @app.before_request
     def _guard():
         host = request.host or ""
         host = host.split("]")[0]+"]" if host.startswith("[") else host.rsplit(":", 1)[0]
         if not allow_remote and host not in _LOOPBACK:
             return jsonify(error="remote access is disabled"), 403
+        if token is not None:
+            given = request.args.get("token")
+            if given is not None and secrets.compare_digest(given.encode(), token.encode()):
+                if request.method == "GET" and not request.path.startswith("/api/"):
+                    # the page URL: set the cookie and drop the token from the address bar
+                    query = urllib.parse.urlencode([(k, v) for k, v in request.args.items(multi=True) if k != "token"])
+                    return _set_token(redirect(request.path + ("?" + query if query else ""), code=303))
+            elif not secrets.compare_digest(request.cookies.get(cookie, "").encode(), token.encode()):
+                message = "missing or invalid session token: open the URL that arras --edit printed"
+                if request.path.startswith("/api/"):
+                    return jsonify(error=message), 403
+                return Response(message + "\n", status=403, mimetype="text/plain")
+        if pending_exit["timer"] is not None and request.path != "/api/exit/beacon":
+            pending_exit["timer"].cancel() # the page came back (a reload): keep running
+            pending_exit["timer"] = None
+        if request.method == "POST" and request.path == "/api/exit/beacon":
+            sent = str((request.get_json(silent=True) or {}).get("token", ""))
+            if not request.is_json or not secrets.compare_digest(sent, exit_token):
+                return jsonify(error="invalid exit token"), 403
+            return None
         if request.method == "POST":
             if request.headers.get("X-Arras") != "1":
                 return jsonify(error="missing X-Arras header"), 403
@@ -185,12 +283,51 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
 
     def locate(path:str) -> tuple[str, str]|None:
         """(project, file) of a model path in the workspace, or None"""
-        rel = os.path.relpath(path, workspace.root).split(os.sep)
+        rel = os.path.relpath(path, workspace().root).split(os.sep)
         if len(rel) == 3 and rel[1] == "models":
             return rel[0], rel[2]
         return None
 
-    def project_dict(project) -> dict:
+    def stop_project(name:str) -> None:
+        """Stop every editor server of project `name`"""
+        for item in servers.running():
+            if (locate(item["path"]) or ("",))[0] == name:
+                servers.stop(item["path"])
+
+    def active_model(project:Project, editors_now:dict[str, Editor]|None=None) -> str|None:
+        """The active model file of `project`: the record's `model` if it is
+        in `models/`, else its first `.glm`, `.json`, or other model file"""
+        return project.active_model(model_formats(editors_now if editors_now is not None else available()))
+
+    def ensure_model(project:Project) -> str:
+        """The active model of `project`, creating `models/NAME.glm` (loading
+        the project's modules) when it has none"""
+        name = active_model(project)
+        if name is None:
+            name = f"{project.name}.glm"
+            modules = "".join(f"module {x};\n" for x in project.record.get("modules") or [])
+            if not os.path.exists(project.resolve("models", name)):
+                project.write("models", name, f"// {project.name}: Arras Energy model\n\n{modules}".encode())
+            project.update(model=name)
+        return name
+
+    def module_rows(project:Project, used:list[str], editors_now:dict[str, Editor]) -> list[dict]:
+        added = [str(x) for x in project.record.get("modules") or []]
+        rows = []
+        for name in list(dict.fromkeys(added + used)):
+            editor = editors_now.get(name)
+            dist, version = _distribution(name)
+            hint = None
+            if editor is None and dist is not None:
+                from arras.editor.cli import without_editor # pylint: disable=import-outside-toplevel
+                hint = without_editor([name], editors_now)
+            rows.append({"name": name, "added": name in added, "used": name in used,
+                "installed": dist is not None, "distribution": dist, "version": version,
+                "editor": editor is not None, "title": editor.title or name if editor else None,
+                "embeds": bool(editor and editor.embeds), "hint": hint})
+        return rows
+
+    def project_dict(project:Project) -> dict:
         data = project.to_dict()
         editors_now = available()
         for item in data["folders"]["models"]:
@@ -202,6 +339,14 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
             item["modules"] = modules
             item["editors"] = [x.module for x in editors_for(path, modules, editors_now)]
             item["missing"] = [x for x in modules if not _module_installed(x)]
+        model = active_model(project, editors_now)
+        used = next((x["modules"] for x in data["folders"]["models"] if x["name"] == model), [])
+        data["model"] = model
+        data["modules"] = module_rows(project, used, editors_now)
+        names = [x["name"] for x in data["modules"]]
+        module = project.record.get("module")
+        data["module"] = module if module in names else next(
+            (x["name"] for x in data["modules"] if x["editor"]), names[0] if names else None)
         return data
 
     @app.get("/")
@@ -220,15 +365,42 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
     def meta():
         from arras.model import Model # pylint: disable=import-outside-toplevel
         editors_now = available()
-        return jsonify(application="arras", version=_version(), root=workspace.root, tools=TOOLS,
-            folders=FOLDERS, model_formats=model_formats(editors_now), text_formats=TEXT_FORMATS,
-            editors=[x.to_dict() for x in editors_now.values()],
+        return jsonify(application="arras", version=_version(), protocol=PROTOCOL, exit_token=exit_token, root=workspace().root,
+            home=os.path.expanduser("~"), tools=TOOLS, folders=FOLDERS, model_formats=model_formats(editors_now),
+            text_formats=TEXT_FORMATS, editors=[x.to_dict() for x in editors_now.values()],
             installs=Model.module_installer is not None)
+
+    @app.post("/api/root")
+    def set_root():
+        folder = str(body()["root"]).strip()
+        if not folder:
+            raise ProjectError("the projects folder is empty")
+        try:
+            new = Workspace(folder)
+        except OSError as err:
+            raise ProjectError(f"cannot use '{folder}' as the projects folder: {err}") from err
+        servers.stop_all()
+        app.config["WORKSPACE"] = new
+        return jsonify(root=new.root)
+
+    @app.post("/api/folders")
+    def folders():
+        path = os.path.abspath(os.path.expanduser(str(body().get("path") or workspace().root)))
+        if not os.path.isdir(path):
+            raise ProjectError(f"'{path}' is not a folder")
+        try:
+            names = sorted((x for x in os.listdir(path) if not x.startswith(".")
+                and os.path.isdir(os.path.join(path, x))), key=str.lower)
+        except OSError as err:
+            raise ProjectError(f"cannot list '{path}': {err}") from err
+        count = sum(1 for x in names if os.path.isfile(os.path.join(path, x, "arras-project.json")))
+        parent = os.path.dirname(path)
+        return jsonify(path=path, parent=parent if parent != path else None, folders=names, projects=count)
 
     @app.get("/api/projects")
     def projects():
         result = []
-        for project in workspace.projects():
+        for project in workspace().projects():
             try:
                 result.append({**project.record, "name": project.name})
             except ProjectError as err:
@@ -238,32 +410,136 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
     @app.post("/api/projects/new")
     def new_project():
         data = body()
-        project = workspace.create(data["name"], str(data.get("description", "")))
+        project = workspace().create(data["name"], str(data.get("description", "")))
         return jsonify(project_dict(project))
 
     @app.get("/api/projects/<name>")
     def get_project(name):
-        return jsonify(project_dict(workspace.get(name)))
+        return jsonify(project_dict(workspace().get(name)))
 
     @app.post("/api/projects/<name>/update")
     def update_project(name):
-        project = workspace.get(name)
+        project = workspace().get(name)
         project.update(description=str(body().get("description", "")))
         return jsonify(project_dict(project))
+
+    @app.post("/api/projects/<name>/rename-project")
+    def rename_project(name):
+        new = check_name(str(body()["new"]), "project name")
+        workspace().get(name)
+        stop_project(name)
+        return jsonify(project_dict(workspace().rename(name, new)))
+
+    @app.post("/api/projects/<name>/copy")
+    def copy_project(name):
+        new = check_name(str(body()["new"]), "project name")
+        return jsonify(project_dict(workspace().copy(name, new)))
 
     @app.post("/api/projects/<name>/delete")
     def delete_project(name):
         if body().get("confirm") != name:
             raise ProjectError("deleting a project needs {\"confirm\": NAME}")
-        for item in servers.running():
-            if (locate(item["path"]) or ("",))[0] == name:
-                servers.stop(item["path"])
-        workspace.delete(name)
+        stop_project(name)
+        workspace().delete(name)
         return jsonify(deleted=name)
+
+    @app.post("/api/projects/<name>/active")
+    def set_active(name):
+        data = body()
+        project = workspace().get(name)
+        fields = {}
+        if "model" in data:
+            model = str(data["model"])
+            if not os.path.isfile(project.resolve("models", model)):
+                raise ProjectError(f"'models/{model}' not found")
+            fields["model"] = model
+        if "module" in data:
+            fields["module"] = str(data["module"])
+        if fields:
+            project.update(**fields)
+        return jsonify(project_dict(project))
+
+    @app.post("/api/projects/<name>/modules/add")
+    def module_add(name):
+        from arras.model import Model, ModelError # pylint: disable=import-outside-toplevel
+        module = check_name(str(body()["module"]).strip(), "module name")
+        project = workspace().get(name)
+        if not _module_installed(module):
+            installer = Model.module_installer
+            if installer is None:
+                raise ProjectError(f"no installed distribution provides module '{module}', and module installs are turned off")
+            try:
+                if not installer(module):
+                    raise ProjectError(f"no distribution of module '{module}' was found (arras-{module})")
+            except ModelError as err:
+                raise ProjectError(str(err)) from err
+        modules = [str(x) for x in project.record.get("modules") or []]
+        if module not in modules:
+            modules.append(module)
+        project.update(modules=modules, module=module)
+        ensure_model(project)
+        return jsonify(project_dict(project))
+
+    @app.post("/api/projects/<name>/modules/remove")
+    def module_remove(name):
+        data = body()
+        module = str(data["module"])
+        project = workspace().get(name)
+        confirm = bool(data.get("confirm"))
+        paths = [project.resolve("models", x["name"]) for x in project.files("models")
+            if x["ext"] in ("glm", "json")]
+        found = {}
+        if not confirm:
+            for path in paths:
+                if module in model_modules(path):
+                    objects = remove_module(path, module)["objects"]
+                    if objects:
+                        found[os.path.basename(path)] = objects
+            if found:
+                return jsonify(confirm=True, objects=found)
+        stop_project(name)
+        for path in paths:
+            if module in model_modules(path):
+                remove_module(path, module, confirm=True)
+        modules = [str(x) for x in project.record.get("modules") or [] if x != module]
+        fields = {"modules": modules}
+        if project.record.get("module") == module:
+            fields["module"] = None
+        project.update(**fields)
+        return jsonify(project_dict(project))
+
+    @app.get("/api/projects/<name>/globals")
+    def get_globals(name):
+        project = workspace().get(name)
+        module = request.args.get("module") or ""
+        if not module:
+            raise ProjectError("missing module")
+        model = active_model(project)
+        path = project.resolve("models", model) if model else None
+        if path and os.path.splitext(path)[1].lower() not in (".glm", ".json"):
+            path = None
+        return jsonify(module_info(path, module))
+
+    @app.post("/api/projects/<name>/globals")
+    def post_globals(name):
+        data = body()
+        module = str(data["module"])
+        values = data.get("values") or {}
+        if not isinstance(values, dict) or not values:
+            raise ProjectError("values must be an object of global names and values")
+        project = workspace().get(name)
+        model = ensure_model(project)
+        path = project.resolve("models", model)
+        if os.path.splitext(path)[1].lower() not in (".glm", ".json"):
+            raise ProjectError(f"the globals of 'models/{model}' cannot be changed (not a .glm or .json model)")
+        stop_project(name)
+        set_globals(path, module, values)
+        project.update()
+        return jsonify(module_info(path, module))
 
     @app.post("/api/projects/<name>/upload")
     def upload(name):
-        project = workspace.get(name)
+        project = workspace().get(name)
         folder = request.form.get("folder", "")
         overwrite = request.form.get("overwrite") in ("1", "true", "yes")
         files = request.files.getlist("file")
@@ -276,24 +552,28 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
     @app.post("/api/projects/<name>/rename")
     def rename(name):
         data = body()
-        project = workspace.get(name)
+        project = workspace().get(name)
         if data["folder"] == "models":
             servers.stop(project.resolve("models", data["file"]))
         project.rename(data["folder"], data["file"], data["new"])
+        if data["folder"] == "models" and project.record.get("model") == data["file"]:
+            project.update(model=data["new"])
         return jsonify(project_dict(project))
 
     @app.post("/api/projects/<name>/remove")
     def remove(name):
         data = body()
-        project = workspace.get(name)
+        project = workspace().get(name)
         if data["folder"] == "models":
             servers.stop(project.resolve("models", data["file"]))
         project.delete(data["folder"], data["file"])
+        if data["folder"] == "models" and project.record.get("model") == data["file"]:
+            project.update(model=None)
         return jsonify(project_dict(project))
 
     @app.get("/api/projects/<name>/file/<folder>/<file>")
     def download(name, folder, file):
-        path = workspace.get(name).resolve(folder, file)
+        path = workspace().get(name).resolve(folder, file)
         if not os.path.isfile(path):
             abort(404)
         return send_from_directory(os.path.dirname(path), os.path.basename(path),
@@ -302,7 +582,7 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
     @app.post("/api/projects/<name>/models/new")
     def new_model(name):
         data = body()
-        project = workspace.get(name)
+        project = workspace().get(name)
         path = project.resolve("models", data["file"])
         ext = os.path.splitext(path)[1][1:].lower()
         if os.path.exists(path):
@@ -320,7 +600,7 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
                 raise ProjectError("an empty model file must end in .glm")
             base = os.path.splitext(os.path.basename(path))[0]
             project.write("models", data["file"], f"// {base}: Arras Energy model\n\n".encode())
-        project.update()
+        project.update(model=data["file"])
         return jsonify(project_dict(project))
 
     def text_path(project, folder:str, file:str) -> str:
@@ -331,7 +611,7 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
 
     @app.get("/api/projects/<name>/text/<folder>/<file>")
     def text_get(name, folder, file):
-        path = text_path(workspace.get(name), folder, file)
+        path = text_path(workspace().get(name), folder, file)
         if not os.path.isfile(path):
             raise ProjectError(f"'{folder}/{file}' not found")
         if os.path.getsize(path) > TEXT_LIMIT:
@@ -343,7 +623,7 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
     @app.post("/api/projects/<name>/text/save")
     def text_save(name):
         data = body()
-        project = workspace.get(name)
+        project = workspace().get(name)
         text_path(project, data["folder"], data["file"])
         text = data["text"]
         if not isinstance(text, str):
@@ -354,7 +634,7 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
     @app.post("/api/projects/<name>/text/check")
     def text_check(name):
         data = body()
-        path = text_path(workspace.get(name), data["folder"], data["file"])
+        path = text_path(workspace().get(name), data["folder"], data["file"])
         if os.path.splitext(path)[1][1:].lower() not in ("glm", "json"):
             raise ProjectError("only .glm and .json models are checked")
         if not os.path.isfile(path):
@@ -391,16 +671,30 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
     @app.post("/api/editor/open")
     def editor_open():
         data = body()
-        path = workspace.get(data["project"]).resolve("models", data["file"])
+        project = workspace().get(data["project"])
+        module = str(data["module"])
+        file = data.get("file") or ensure_model(project)
+        path = project.resolve("models", file)
         if not os.path.isfile(path):
-            raise ProjectError(f"'models/{data['file']}' not found")
-        choices = {x.module: x for x in editors_for(path, available=available())}
-        editor = choices.get(data["module"])
+            raise ProjectError(f"'models/{file}' not found")
+        editors_now = available()
+        choices = {x.module: x for x in editors_for(path, available=editors_now)}
+        editor = choices.get(module)
+        ext = os.path.splitext(path)[1][1:].lower()
+        added = [str(x) for x in project.record.get("modules") or []]
+        if editor is None and module in added and module in editors_now and ext in editors_now[module].formats \
+                and editors_now[module].opens(path):
+            editor = editors_now[module] # a module of the project that the model does not use yet
         if editor is None:
-            raise ProjectError(f"no editor of module '{data['module']}' opens 'models/{data['file']}'"
+            raise ProjectError(f"no editor of module '{module}' opens 'models/{file}'"
                 + (f" (editors: {', '.join(choices)})" if choices else ""))
         started = servers.open(path, editor)
-        return jsonify(url=editor.url(browser_host(), started["port"], started["token"]), port=started["port"])
+        host = browser_host()
+        parent = str(data.get("parent") or request.host_url.rstrip("/"))
+        return jsonify(url=editor.url(host, started["port"], started["token"]),
+            embed_url=editor.embed_url(host, started["port"], started["token"], parent),
+            embeds=bool(editor.embeds), port=started["port"], module=editor.module,
+            title=editor.title or editor.module, file=file)
 
     @app.get("/api/editor")
     def editor_running():
@@ -416,13 +710,31 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
     @app.post("/api/editor/stop")
     def editor_stop():
         data = body()
-        path = workspace.get(data["project"]).resolve("models", data["file"])
+        project = workspace().get(data["project"])
+        if not data.get("file"):
+            before = len(servers.running())
+            stop_project(project.name)
+            return jsonify(stopped=len(servers.running()) < before)
+        path = project.resolve("models", data["file"])
         return jsonify(stopped=servers.stop(path, data.get("module") or None))
 
     @app.post("/api/exit")
     def exit_server():
         servers.stop_all()
         threading.Timer(0.2, app.config["SHUTDOWN"]).start()
+        return jsonify(exit=True)
+
+    def exit_now():
+        pending_exit["timer"] = None
+        servers.stop_all()
+        app.config["SHUTDOWN"]()
+
+    @app.post("/api/exit/beacon")
+    def exit_beacon():
+        if pending_exit["timer"] is None:
+            pending_exit["timer"] = threading.Timer(app.config["EXIT_GRACE"], exit_now)
+            pending_exit["timer"].daemon = True
+            pending_exit["timer"].start()
         return jsonify(exit=True)
 
     return app

@@ -10,7 +10,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 arras = ["unitfile.txt"]
-"arras.editor" = ["static/*.html", "static/*.css", "static/*.js"]
+"arras.editor" = ["static/*.html", "static/*.css", "static/*.js", "static/vendor/*.js", "static/vendor/*.txt"]
 "arras._pypower" = ["LICENSE", "README.md"]
 
 [project]

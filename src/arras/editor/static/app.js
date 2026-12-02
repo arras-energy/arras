@@ -1,11 +1,50 @@
-// Arras Energy page: projects, project folders, and the model editor launcher.
-// Vanilla JS, no build step (arras decision 16.4, from eudoxys/pptools). The
-// server is the only model: every change reloads the project from the API.
+// Arras Energy page (UIDESIGN.md; arras decisions 16.14 to 16.21): the top bar,
+// the Project tab, and the frames of the module editors, whose tabs, solvers,
+// results, and issues arrive through the page protocol (arras.editor docs).
+// Vanilla JS, no build step (decision 16.4, from eudoxys/pptools). The server
+// is the only model of the projects: every change reloads the project.
 "use strict";
 
-const S = { meta: null, projects: [], project: null, folder: "models", running: [] };
+const PROTOCOL = 1;
+const STANDARD_TABS = [
+  ["results", "Results", "What the active module editor reported after it loaded, saved, or solved the model"],
+  ["issues", "Issues", "Errors and warnings of the active module editor"],
+  ["agent", "Agent", "Agent sessions of the active module editor"],
+  ["settings", "Settings", "Module settings, globals, display precision, data import, and agents"],
+];
+const SAVE_TIMEOUT = 300000;  // ms a module editor may take to save (save_model() limit, 300 s)
+const SETTINGS_KEY = "arras.settings", ROOTS_KEY = "arras.roots", PROJECT_KEY = "arras.project";
+const AGENT_DEFAULTS = { agent: "claude", keySource: "default", key: "", keyFile: "" };
+const AGENT_NAMES = { claude: "Claude (Anthropic)" };
+const DROPNA_CHOICES = [["", "Keep them"], ["rows", "Drop rows (steps) with any missing value"],
+  ["columns", "Drop columns with any missing value"], ["empty-rows", "Drop only empty rows (steps)"],
+  ["empty-columns", "Drop only empty columns"]];
+
+const S = {
+  meta: null,
+  projects: [],
+  project: null,       // the open project (GET /api/projects/<name>)
+  folder: "models",    // folder shown on the Project tab
+  tab: "project",      // tab shown: project, a module tab id, results, issues, agent, settings
+  frames: new Map(),   // key project|file|module -> frame (openFrame)
+  active: null,        // key of the active module editor's frame
+  info: {},            // module (or "arras") -> module_info() of the active model (Settings globals)
+  infoError: {},       // module -> error reading it
+  globalsEdit: {},     // module -> {global name -> value typed and not applied}
+  globalsTab: null,    // module whose globals the Settings tab shows ("arras": the globals of no module)
+  globalsFilter: "",   // text filtering the globals shown
+  browse: null,        // projects folder chooser: {path, parent, folders, projects}
+  settings: loadSettings(),
+  resSort: {},         // Results table title -> {col, dir}
+  resView: {},         // Results table title -> "plot" when its plot is shown instead of its rows
+  nextId: 1,
+  replies: new Map(),  // command id -> {resolve, reject, timer}
+};
 
 // ---- helpers ---------------------------------------------------------------
+
+const $ = (sel, el = document) => el.querySelector(sel);
+const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -15,7 +54,7 @@ function h(tag, attrs, ...kids) {
     else if (k === "class") el.className = v;
     else el.setAttribute(k, v === true ? "" : v);
   }
-  for (const kid of kids.flat()) {
+  for (const kid of kids.flat(Infinity)) {
     if (kid === null || kid === undefined || kid === false) continue;
     el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
   }
@@ -37,7 +76,7 @@ async function api(path, body, form) {
 
 let toastTimer = null;
 function toast(msg, error) {
-  const t = document.getElementById("toast");
+  const t = $("#toast");
   t.textContent = msg;
   t.className = "toast" + (error ? " error" : "");
   t.hidden = false;
@@ -63,15 +102,24 @@ function when(iso) {
   return isNaN(d) ? iso : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
-const ext = (name) => (name.includes(".") ? name.split(".").pop().toLowerCase() : "");
+const enc = encodeURIComponent;
+const projectApi = (path = "") => `/api/projects/${enc(S.project.name)}${path}`;
+
+function store(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* no storage */ } }
+function recall(key, fallback) {
+  try { const v = localStorage.getItem(key); return v === null ? fallback : JSON.parse(v); } catch (_) { return fallback; }
+}
+function loadSettings() {
+  const s = recall(SETTINGS_KEY, {}) || {};
+  return { precision: s.precision || {}, dropna: s.dropna || "", agent: { ...AGENT_DEFAULTS, ...(s.agent || {}) } };
+}
 
 // ---- dialog ----------------------------------------------------------------
 
 // Show a modal form; `fields` build the inputs, `submit(values)` may throw to
 // keep the dialog open with the error shown.
 function dialog(title, fields, okLabel, submit, danger) {
-  const dlg = document.getElementById("dialog");
-  const form = document.getElementById("dialog-form");
+  const dlg = $("#dialog"), form = $("#dialog-form");
   const err = h("div", { class: "err" });
   form.replaceChildren(
     h("h2", {}, title), ...fields, err,
@@ -81,46 +129,208 @@ function dialog(title, fields, okLabel, submit, danger) {
   form.onsubmit = async (ev) => {
     ev.preventDefault();
     const values = Object.fromEntries(new FormData(form).entries());
-    try { await submit(values); dlg.close(); } catch (e) { err.textContent = e.message; }
+    const ok = form.querySelector("button[type=submit]");
+    ok.disabled = true;
+    try { await submit(values); dlg.close(); } catch (e) { err.textContent = e.message; } finally { ok.disabled = false; }
   };
   dlg.showModal();
   const first = form.querySelector("input,select,textarea");
   if (first) first.focus();
 }
 
+// ---- module editor frames (page protocol) ------------------------------------
+
+const frameKey = (project, file, module) => `${project}|${file}|${module}`;
+const activeFrame = () => S.frames.get(S.active) || null;
+const projectFrames = () => [...S.frames.values()].filter(f => S.project && f.project === S.project.name);
+const dirtyFrames = () => projectFrames().filter(f => f.state && f.state.dirty);
+
+function post(frame, msg) {
+  if (!frame || !frame.el.contentWindow) return;
+  frame.el.contentWindow.postMessage({ arras: PROTOCOL, ...msg }, frame.origin);
+}
+
+// Send a command that the module page answers with `reply`
+function command(frame, msg, timeout = SAVE_TIMEOUT) {
+  return new Promise((resolve, reject) => {
+    const id = S.nextId++;
+    const timer = setTimeout(() => { S.replies.delete(id); reject(new Error(`${frame.title} did not answer`)); }, timeout);
+    S.replies.set(id, { resolve, reject, timer });
+    post(frame, { ...msg, id });
+  });
+}
+
+function settingsMessage() {
+  const s = S.settings;
+  return { type: "settings", precision: s.precision, dropna: s.dropna, agent: s.agent };
+}
+
+// Open (or show) the editor of `module` for the active model of the open project
+async function openFrame(module) {
+  const p = S.project;
+  const res = await api("/api/editor/open", { project: p.name, module, parent: location.origin });
+  const key = frameKey(p.name, res.file, module);
+  let frame = S.frames.get(key);
+  if (!frame) {
+    const url = res.embeds ? res.embed_url : res.url;
+    const el = h("iframe", { class: "editor-frame", src: url, title: res.title, allow: "clipboard-write" });
+    frame = { key, el, origin: new URL(url).origin, project: p.name, file: res.file, module, title: res.title,
+      embeds: res.embeds, ui: null, state: null, results: null, issues: [], height: 0 };
+    S.frames.set(key, frame);
+    $("#frames").append(el);
+  }
+  S.active = key;
+  return frame;
+}
+
+function closeFrames(projectName) {
+  for (const [key, f] of [...S.frames]) {
+    if (projectName && f.project !== projectName) continue;
+    f.el.remove();
+    S.frames.delete(key);
+  }
+  if (!S.frames.has(S.active)) S.active = null;
+}
+
+// Messages from the module pages: only from a frame we opened, at its origin
+window.addEventListener("message", (ev) => {
+  const frame = [...S.frames.values()].find(f => f.el.contentWindow === ev.source);
+  const m = ev.data;
+  if (!frame || ev.origin !== frame.origin || !m || m.arras !== PROTOCOL) return;
+  const isActive = frame.key === S.active;
+  switch (m.type) {
+    case "ui":
+      frame.ui = { tabs: m.tabs || [], solvers: m.solvers || [], units: m.units || [], settings: !!m.settings,
+        agent: !!m.agent, agents: m.agents || null };
+      if (!frame.ready) {
+        frame.ready = true;
+        post(frame, settingsMessage());
+        if (isActive) { render(); showTab(S.tab); return; }
+      }
+      break;
+    case "state": frame.state = m; break;
+    case "results": frame.results = m.results || null; break;
+    case "issues": frame.issues = m.issues || []; break;
+    case "height": frame.height = Math.max(0, Math.round(m.height || 0)); break;
+    case "tab": if (isActive && m.page) { S.tab = m.page; } break;
+    case "reply": {
+      const r = S.replies.get(m.id);
+      if (r) { clearTimeout(r.timer); S.replies.delete(m.id); m.ok ? r.resolve(m) : r.reject(Object.assign(new Error(m.error || "failed"), { reply: m })); }
+      return;
+    }
+    default: return;
+  }
+  renderChrome();
+  if (isActive && ["results", "issues"].includes(S.tab) && ["results", "issues"].includes(m.type)) renderPage();
+  if (isActive && S.tab === "settings" && ["ui", "height"].includes(m.type)) layoutFrames();
+  if (isActive && m.type === "tab") showTab(S.tab, { silent: true });
+});
+
 // ---- data ------------------------------------------------------------------
+
+async function loadMeta() {
+  S.meta = await api("/api/meta");
+  $("#version").textContent = `v${S.meta.version}`;
+  rememberRoot(S.meta.root);
+}
 
 async function loadProjects() {
   S.projects = (await api("/api/projects")).projects;
-  renderSidebar();
 }
 
-async function loadProject(name) {
-  if (!name) { S.project = null; render(); return; }
+// Show project `name` in the address bar without adding a history entry: a
+// tab whose history has one entry can be closed by the page (Exit)
+function setHash(name) { history.replaceState(null, "", name ? `#${enc(name)}` : location.pathname); }
+
+// Open project `name` ("" for none), after its unsaved edits are dealt with
+function go(name) { return openProject(name); }
+
+async function openProject(name) {
+  if (S.project && S.project.name !== name) {
+    if (!(await leaveProject())) { setHash(S.project.name); return; }
+  }
+  setHash(name);
+  if (!name) { S.project = null; S.tab = "project"; render(); return; }
   try {
-    S.project = await api(`/api/projects/${encodeURIComponent(name)}`);
+    S.project = await api(`/api/projects/${enc(name)}`);
   } catch (err) {
     S.project = null;
     toast(err.message, true);
+    render();
+    return;
   }
+  store(PROJECT_KEY, name);
+  S.info = {}; S.infoError = {}; S.globalsEdit = {}; S.globalsTab = null; S.globalsFilter = "";
   render();
-}
-
-async function loadRunning() {
-  const before = JSON.stringify(S.running);
-  try { S.running = (await api("/api/editor")).running; } catch (e) { S.running = []; }
-  renderRunning();
-  // the file rows show the running editors: redraw them when the list changes
-  if (S.project && JSON.stringify(S.running) !== before && !document.querySelector("dialog[open]")) render();
+  await activateModule(S.project.module, { quiet: true });
 }
 
 function setProject(data) {
   S.project = data;
   render();
-  loadProjects();
+  loadProjects().then(render).catch(() => {});
 }
 
-// ---- actions ---------------------------------------------------------------
+async function reloadProject() {
+  if (S.project) setProject(await api(projectApi()));
+}
+
+// Before leaving the open project: save, discard, or stay when editors have unsaved edits
+function leaveProject() {
+  const dirty = dirtyFrames();
+  const done = async () => {
+    const name = S.project.name;
+    closeFrames(name);
+    await api("/api/editor/stop", { project: name }).catch(() => {});
+  };
+  if (!dirty.length) return done().then(() => true);
+  return new Promise((resolve) => {
+    const dlg = $("#dialog"), form = $("#dialog-form");
+    const finish = (value) => { dlg.close(); resolve(value); };
+    form.replaceChildren(h("h2", {}, "Unsaved changes"),
+      h("p", {}, `${dirty.map(f => `${f.title} (${f.file})`).join(", ")} ${dirty.length > 1 ? "have" : "has"} unsaved changes.`),
+      h("div", { class: "buttons" },
+        h("button", { type: "button", onclick: () => finish(false) }, "Stay"),
+        h("button", { type: "button", class: "danger", onclick: async () => { await done(); finish(true); } }, "Discard"),
+        h("button", { type: "button", class: "primary", onclick: async () => {
+          if (await saveAll()) { await done(); finish(true); }
+        } }, "Save")));
+    form.onsubmit = (e) => e.preventDefault();
+    dlg.showModal();
+  });
+}
+
+// Make `module` the active module: open its editor on the active model
+async function activateModule(module, { quiet = false } = {}) {
+  const p = S.project;
+  if (!p) return;
+  if (!quiet && module !== p.module) {
+    S.project = await api(projectApi("/active"), { module });
+  }
+  const row = p.modules.find(m => m.name === module);
+  if (!module || !row || !row.editor) {
+    S.active = null;
+    if (S.tab !== "project" && !STANDARD_TABS.some(([id]) => id === S.tab)) S.tab = "project";
+    render();
+    return;
+  }
+  try {
+    await openFrame(module);
+  } catch (err) {
+    S.active = null;
+    toast(err.message, true);
+  }
+  render();
+}
+
+// Restart the module editors of the open project (after its files changed under them)
+async function reloadEditors() {
+  closeFrames(S.project.name);
+  await reloadProject();
+  await activateModule(S.project.module, { quiet: true });
+}
+
+// ---- project actions (Project tab, UIDESIGN.md item 2) ------------------------
 
 function newProject() {
   dialog("New project", [
@@ -128,8 +338,47 @@ function newProject() {
     h("label", {}, "Description", h("input", { name: "description", autocomplete: "off" })),
   ], "Create", async (v) => {
     const data = await api("/api/projects/new", v);
-    location.hash = encodeURIComponent(data.name);
     await loadProjects();
+    await go(data.name);
+  });
+}
+
+// Every open module editor of the project saves its model; true when all saved
+async function saveAll() {
+  const frames = projectFrames().filter(f => f.ready && f.embeds);
+  const other = projectFrames().filter(f => !f.embeds);
+  let ok = true;
+  for (const f of frames) {
+    try {
+      let r;
+      try { r = await command(f, { type: "save" }); }
+      catch (err) {  // the editor wants the save confirmed (e.g. over a GLM file with macros)
+        if (!err.reply || !err.reply.confirm) throw err;
+        if (!confirm(`${f.title} (${f.file}): ${err.message}.\n\nSave anyway?`)) { ok = false; continue; }
+        r = await command(f, { type: "save", retry: err.reply.retry || { force: true } });
+      }
+      toast(r.notes && r.notes.length ? `Saved ${f.file}: ${r.notes.join("; ")}` : `Saved ${f.file} (${f.title})`, !!(r.notes && r.notes.length));
+    } catch (err) {
+      ok = false;
+      toast(`${f.title}: ${err.message}`, true);
+    }
+  }
+  if (other.length) toast(`${other.map(f => f.title).join(", ")}: save in the editor's own page`);
+  else if (!frames.length) toast("Nothing to save: every file is saved when it changes");
+  await reloadProject().catch(() => {});
+  return ok;
+}
+
+function saveProjectAs() {
+  const p = S.project;
+  dialog(`Save project ${p.name} as`, [
+    h("p", { class: "muted" }, "The open module editors save their models, then the project folder and every file in it are copied to a new project, which opens."),
+    h("label", {}, "New project name", h("input", { name: "new", required: true, value: `${p.name}-copy`, pattern: "[A-Za-z0-9][A-Za-z0-9_.\\-]{0,63}", autocomplete: "off" })),
+  ], "Save as", async (v) => {
+    if (!(await saveAll())) throw new Error("a module editor could not save its model");
+    const copy = await api(projectApi("/copy"), { new: v.new });
+    await loadProjects();
+    await go(copy.name);
   });
 }
 
@@ -140,18 +389,38 @@ function deleteProject() {
     h("p", {}, h("code", {}, S.project.path)),
     h("label", {}, `Type ${name} to confirm`, h("input", { name: "confirm", required: true, autocomplete: "off" })),
   ], "Delete project", async (v) => {
-    await api(`/api/projects/${encodeURIComponent(name)}/delete`, v);
+    await api(projectApi("/delete"), v);
+    closeFrames(name);
+    S.project = null;
     toast(`Deleted ${name}`);
-    location.hash = "";
     await loadProjects();
+    setHash("");
+    render();
   }, true);
+}
+
+async function renameProject(value) {
+  const p = S.project, name = value.trim();
+  if (!p || !name || name === p.name) { renderChrome(); return; }
+  if (dirtyFrames().length && !(await saveAll())) { renderChrome(); return; }
+  try {
+    const data = await api(projectApi("/rename-project"), { new: name });
+    closeFrames(p.name);
+    S.project = data;
+    store(PROJECT_KEY, data.name);
+    setHash(data.name);
+    await loadProjects();
+    toast(`Renamed ${p.name} to ${data.name}`);
+    await activateModule(data.module, { quiet: true });
+  } catch (err) {
+    toast(err.message, true);
+    renderChrome();
+  }
 }
 
 async function saveDescription(value) {
   if (value === (S.project.description || "")) return;
-  await guarded(async () => {
-    setProject(await api(`/api/projects/${encodeURIComponent(S.project.name)}/update`, { description: value }));
-  });
+  await guarded(async () => setProject(await api(projectApi("/update"), { description: value })));
 }
 
 async function upload(files) {
@@ -163,7 +432,7 @@ async function upload(files) {
     form.append("folder", S.folder);
     if (overwrite) form.append("overwrite", "1");
     for (const f of files) form.append("file", f, f.name);
-    setProject(await api(`/api/projects/${encodeURIComponent(S.project.name)}/upload`, undefined, form));
+    setProject(await api(projectApi("/upload"), undefined, form));
     toast(`Uploaded ${files.length} file${files.length > 1 ? "s" : ""} to ${S.folder}/`);
   };
   if (clash.length) {
@@ -176,7 +445,7 @@ async function upload(files) {
 
 function newModel() {
   const editors = ((S.meta && S.meta.editors) || []).filter((e) => (e.new_formats || []).length);
-  const starts = [h("option", { value: "|glm" }, "Empty GLM model (text editor)")];
+  const starts = [h("option", { value: "|glm" }, "Empty GLM model")];
   for (const e of editors) {
     starts.push(h("optgroup", { label: e.title },
       e.new_formats.map((f) => h("option", { value: `${e.module}|${f}|` }, `Empty .${f} model`)),
@@ -185,26 +454,30 @@ function newModel() {
   dialog("New model", [
     h("label", {}, "File name (without extension)", h("input", { name: "base", required: true, pattern: "[A-Za-z0-9][A-Za-z0-9_.\\-]{0,58}", autocomplete: "off" })),
     h("label", {}, "Start from", h("select", { name: "start" }, starts)),
-  ], "Create and open", async (v) => {
+  ], "Create", async (v) => {
     const [module, fmt, template] = v.start.split("|");
     const file = `${v.base}.${fmt}`;
-    setProject(await api(`/api/projects/${encodeURIComponent(S.project.name)}/models/new`, { file, editor: module, template: template || "" }));
-    if (module) await openEditor(file, module); else openText("models", file);
+    const data = await api(projectApi("/models/new"), { file, editor: module, template: template || "" });
+    closeFrames(S.project.name);  // the active model changed
+    setProject(data);
+    await activateModule(module || data.module, { quiet: !module || module === data.module });
   });
 }
 
-// Open a model in the editor of `module`
-async function openEditor(file, module) {
-  // open the tab first (synchronously, inside the click) so popup blockers allow it
-  const tab = window.open("about:blank", "_blank");
-  try {
-    const res = await api("/api/editor/open", { project: S.project.name, file, module });
-    if (tab) tab.location = res.url; else window.open(res.url, "_blank");
-    loadRunning();
-  } catch (err) {
-    if (tab) tab.close();
-    toast(err.message, true);
-  }
+async function setActiveModel(file) {
+  if (file === S.project.model) return;
+  if (dirtyFrames().length && !(await leaveProjectFrames())) return;
+  closeFrames(S.project.name);
+  setProject(await api(projectApi("/active"), { model: file }));
+  await activateModule(S.project.module, { quiet: true });
+}
+
+// Save or discard the open editors' edits before they stop; false to cancel
+async function leaveProjectFrames() {
+  const name = S.project.name;
+  const left = await leaveProject();
+  if (left) await api("/api/editor/stop", { project: name }).catch(() => {});
+  return left;
 }
 
 function openText(folder, file) {
@@ -212,205 +485,811 @@ function openText(folder, file) {
   window.open(`/text/?${q}`, "_blank");
 }
 
-function editorTitle(module) {
-  const e = ((S.meta && S.meta.editors) || []).find((x) => x.module === module);
-  return e ? e.title : module;
-}
-
-async function installModule(module) {
-  dialog(`Install module ${module}?`, [
-    h("p", {}, `This installs the distribution arras-${module} from github.com/arras-energy/arras-${module} into the Python environment of this server with pip, as arras does when a model loads the module.`),
-  ], "Install", async () => {
-    toast(`Installing arras-${module}…`);
-    const res = await api("/api/modules/install", { module });
-    if (!res.installed) throw new Error(`arras-${module} was not found or installs are turned off`);
-    S.meta.editors = res.editors;
-    toast(`Installed arras-${module}`);
-    await loadProject(S.project.name);
-  });
-}
-
-// Choose an editor for a model file: its module editors, then the text editor
-function editMenu(f) {
-  const items = (f.editors || []).map((m) => ({ label: `Edit in ${editorTitle(m)}`, run: () => openEditor(f.name, m) }));
-  if (S.meta.text_formats.includes(f.ext)) items.push({ label: "Edit as text", run: () => openText("models", f.name) });
-  for (const m of f.missing || []) {
-    if (S.meta.installs) items.push({ label: `Install module ${m}…`, run: () => installModule(m) });
-  }
-  return items;
-}
-
-async function stopModel(project, file, module) {
-  await guarded(() => api("/api/editor/stop", { project, file, module }));
-  loadRunning();
-}
 function renameFile(file) {
   dialog(`Rename ${file}`, [
     h("label", {}, "New name", h("input", { name: "new", required: true, value: file, autocomplete: "off" })),
   ], "Rename", async (v) => {
-    setProject(await api(`/api/projects/${encodeURIComponent(S.project.name)}/rename`, { folder: S.folder, file, new: v.new }));
-    loadRunning();
+    if (S.folder === "models") closeFrames(S.project.name);
+    setProject(await api(projectApi("/rename"), { folder: S.folder, file, new: v.new }));
+    if (S.folder === "models") await activateModule(S.project.module, { quiet: true });
   });
 }
 
 function removeFile(file) {
   dialog(`Delete ${file}?`, [h("p", {}, `This permanently deletes ${S.folder}/${file}.`)], "Delete", async () => {
-    setProject(await api(`/api/projects/${encodeURIComponent(S.project.name)}/remove`, { folder: S.folder, file }));
-    loadRunning();
+    if (S.folder === "models") closeFrames(S.project.name);
+    setProject(await api(projectApi("/remove"), { folder: S.folder, file }));
+    if (S.folder === "models") await activateModule(S.project.module, { quiet: true });
   }, true);
 }
 
-function exitServer() {
-  dialog("Stop Arras Energy?", [h("p", {}, "This stops the Arras Energy server and every model editor it started. Unsaved model edits are lost.")],
-    "Stop", async () => {
-      await api("/api/exit", {});
-      document.getElementById("main").replaceChildren(h("div", { class: "card" }, h("h1", {}, "Arras Energy stopped"),
-        h("p", { class: "muted" }, "Run arras --edit to start it again.")));
-    }, true);
+// ---- modules (UIDESIGN.md items 3 and 4) -------------------------------------
+
+function installModuleDialog() {
+  if (!S.project) return toast("Open a project first", true);
+  dialog("Install a module in the project", [
+    h("p", { class: "muted" }, S.meta.installs
+      ? "Adds the module to the project. When no installed distribution provides it, arras-NAME is installed from github.com/arras-energy with pip, as arras does when a model loads the module."
+      : "Adds the module to the project. Module installs are turned off, so the module must already be installed."),
+    h("label", {}, "Module name (e.g. pypower)", h("input", { name: "module", required: true, pattern: "[A-Za-z_][A-Za-z0-9_]*", autocomplete: "off" })),
+  ], "Install", async (v) => {
+    toast(`Installing module ${v.module}…`);
+    const data = await api(projectApi("/modules/add"), { module: v.module });
+    S.meta = await api("/api/meta");
+    setProject(data);
+    toast(`Module ${v.module} added to ${data.name}`);
+    await activateModule(v.module, { quiet: true });
+  });
 }
 
-// ---- rendering -------------------------------------------------------------
-
-function renderSidebar() {
-  const nav = document.getElementById("project-list");
-  const current = S.project && S.project.name;
-  nav.replaceChildren(...(S.projects.length ? S.projects.map((p) =>
-    h("a", { href: `#${encodeURIComponent(p.name)}`, class: p.name === current ? "active" : null, title: p.error || p.description || p.name },
-      p.name, h("span", { class: "desc" }, p.error ? "unreadable record" : (p.description || "")))) :
-    [h("div", { class: "empty" }, "No projects yet")]));
+async function removeModule(module) {
+  const p = S.project;
+  const go = async (confirm) => {
+    if (dirtyFrames().length && !(await saveAll())) throw new Error("a module editor could not save its model");
+    const res = await api(projectApi("/modules/remove"), { module, confirm });
+    if (res.confirm) return res;
+    closeFrames(p.name);
+    setProject(res);
+    toast(`Removed module ${module} from ${p.name}`);
+    await activateModule(S.project.module, { quiet: true });
+    return null;
+  };
+  try {
+    const res = await go(false);
+    if (!res) return;
+    const total = Object.values(res.objects).reduce((n, x) => n + x.length, 0);
+    dialog(`Remove module ${module}?`, [
+      h("p", {}, `${total} object${total === 1 ? "" : "s"} need module ${module}: ${total === 1 ? "it" : "they"} and the objects that depend on ${total === 1 ? "it" : "them"} will be deleted from the models.`),
+      h("div", { class: "object-list" }, Object.entries(res.objects).map(([file, names]) =>
+        h("div", {}, h("strong", {}, `models/${file}`), ` (${names.length}): `, h("code", {}, names.slice(0, 50).join(", ") + (names.length > 50 ? `, … ${names.length - 50} more` : ""))))),
+      h("p", { class: "muted" }, "The model files are rewritten by arras.model (comments and macros are not kept), and the module editors restart."),
+    ], "Delete objects and remove", () => go(true), true);
+  } catch (err) {
+    toast(err.message, true);
+  }
 }
 
-function renderRunning() {
-  const box = document.getElementById("running");
-  box.replaceChildren(...S.running.map((r) => h("span", { class: "chip", title: `${r.title} on port ${r.port}` },
-    h("a", { href: r.url, target: "_blank" }, `${r.project}/${r.file} · ${r.title}`),
-    h("button", { title: "Stop this model editor (unsaved edits are lost)", onclick: () => stopModel(r.project, r.file, r.module) }, "×"))));
+// ---- projects folder (top bar dropdown) ---------------------------------------
+
+function rememberRoot(root) {
+  const roots = [root, ...(recall(ROOTS_KEY, []) || []).filter(x => x !== root)].slice(0, 8);
+  store(ROOTS_KEY, roots);
 }
 
-function renderWelcome() {
+async function setRoot(root) {
+  if (S.project && !(await leaveProject())) return;
+  const res = await api("/api/root", { root });
+  closeFrames();
+  S.project = null;
+  await loadMeta();
+  await loadProjects();
+  S.browse = null;
+  closeMenus();
+  setHash("");
+  toast(`Projects folder ${res.root}`);
+  render();
+}
+
+async function browse(path) {
+  S.browse = await api("/api/folders", path ? { path } : {});
+  renderRootMenu();
+}
+
+function renderRootMenu() {
+  const menu = $("#root-menu");
+  const root = S.meta ? S.meta.root : "";
+  const roots = (recall(ROOTS_KEY, []) || []).filter(x => x !== root);
+  const kids = [h("div", { class: "sep" }, "Projects folder"), h("div", { class: "current", title: root }, root)];
+  if (roots.length) {
+    kids.push(h("div", { class: "sep" }, "Recent"));
+    for (const r of roots) kids.push(h("button", { title: r, onclick: () => guarded(() => setRoot(r)) }, r));
+  }
+  const b = S.browse;
+  kids.push(h("div", { class: "sep" }, "Choose a folder"));
+  if (!b) {
+    kids.push(h("button", { onclick: (e) => { e.stopPropagation(); guarded(() => browse(root)); } }, "Browse…"));
+  } else {
+    kids.push(h("div", { class: "browse-path", title: b.path }, b.path),
+      h("div", { class: "browse-list" },
+        b.parent ? h("button", { onclick: (e) => { e.stopPropagation(); guarded(() => browse(b.parent)); } }, "↑ ..") : null,
+        b.folders.map(f => h("button", { onclick: (e) => { e.stopPropagation(); guarded(() => browse(`${b.path}/${f}`)); } }, `📁 ${f}`)),
+        b.folders.length ? null : h("div", { class: "note" }, "No subfolders")),
+      h("div", { class: "browse-foot" },
+        h("span", { class: "note" }, `${b.projects} project${b.projects === 1 ? "" : "s"} here`),
+        h("button", { class: "primary small", onclick: () => guarded(() => setRoot(b.path)) }, "Use this folder")));
+  }
+  menu.replaceChildren(...kids);
+}
+
+// ---- top bar -------------------------------------------------------------------
+
+function closeMenus() { $$(".dropdown.open").forEach(d => d.classList.remove("open")); }
+
+function renderChrome() {
+  const p = S.project, f = activeFrame();
+  const name = $("#project-name");
+  name.disabled = !p;
+  if (document.activeElement !== name) name.value = p ? p.name : "";
+  name.style.width = `${Math.max(4, Math.min(40, (name.value || name.placeholder).length)) + 1.5}ch`;  // the red unsaved dot sits right after the name
+  $("#dirty").hidden = !dirtyFrames().length;
+  const root = S.meta ? S.meta.root : "";
+  $("#root-btn .path-text").textContent = "‎" + root + "‎";
+  $("#root-btn").title = `Projects folder: ${root}\nClick to choose another`;
+  const st = f && f.state;
+  $("#undo-btn").disabled = !(st && st.can_undo);
+  $("#redo-btn").disabled = !(st && st.can_redo);
+  // module dropdown: the project's modules, then Install module… (item 3)
+  const mb = $("#module-btn");
+  mb.disabled = !p;
+  const active = p && p.modules.find(m => m.name === p.module);
+  $("#module-btn .module-text").textContent = active ? (active.title ? `${active.name} · ${active.title}` : active.name) : "No module";
+  $("#module-menu").replaceChildren(...(p ? p.modules.map(m => h("button", {
+      role: "menuitemradio", "aria-checked": String(m.name === p.module), class: m.name === p.module ? "checked" : null,
+      title: !m.installed ? `module ${m.name}: no installed distribution provides it` : m.editor ? `${m.title} edits the active model` : (m.hint || `module ${m.name} has no editor`),
+      onclick: () => { closeMenus(); guarded(() => activateModule(m.name)); } },
+      h("span", { class: "mname" }, m.name), h("span", { class: "mtitle" }, !m.installed ? "not installed" : m.editor ? m.title : "no editor"))) : []),
+    p && p.modules.length ? h("div", { class: "sep-line" }) : null,
+    h("button", { class: "install", onclick: () => { closeMenus(); installModuleDialog(); } }, "Install module…"));
+  renderSolvers(f);
+  // tabs (items 4 and 5)
+  const tabs = [h("button", { "data-tab": "project", title: "Project files, modules, New, Open, Save, Save as" }, "Project")];
+  if (f) {
+    if (f.ui) for (const t of f.ui.tabs) tabs.push(h("button", { "data-tab": t.id, title: t.tooltip || null }, t.title, t.count ? h("span", { class: "count" }, t.count) : null));
+    else if (!f.embeds || f.ready === undefined) tabs.push(h("button", { "data-tab": "editor", title: `${f.title} (its own page)` }, f.title));
+  }
+  for (const [id, title, tip] of STANDARD_TABS) {
+    let mark = null;
+    if (id === "results" && f && f.results) mark = h("span", { class: "status-dot " + (f.results.status || "") });
+    if (id === "issues" && f && f.issues.length) {
+      const errs = f.issues.filter(i => i.level === "error").length;
+      mark = h("span", { class: "count issues " + (errs ? "has-err" : "has-warn"), title: `${errs} error(s), ${f.issues.length - errs} warning(s)` }, f.issues.length);
+    }
+    tabs.push(h("button", { "data-tab": id, title: tip }, title, mark));
+  }
+  $("#tabs").replaceChildren(...tabs);
+  $$("#tabs > button").forEach(b => b.classList.toggle("active", b.dataset.tab === S.tab));
+  document.title = p ? `${dirtyFrames().length ? "• " : ""}${p.name} · Arras Energy` : "Arras Energy";
+}
+
+// Solver buttons and dropdowns exported by the active module (item 6)
+function renderSolvers(f) {
+  const box = $("#solvers");
+  const solvers = (f && f.ui && f.ui.solvers) || [];
+  box.replaceChildren(...solvers.map(s => {
+    const caret = h("span", { class: "caret" }, s.busy ? "●" : "▾");
+    if (!s.items) {
+      return h("button", { class: "primary" + (s.busy ? " solving" : ""), disabled: !!s.disabled || !!s.busy, title: s.tooltip || null,
+        onclick: () => post(f, { type: "solve", solver: s.id, item: null }) }, s.title);
+    }
+    const id = `solver-menu-${s.id}`;
+    let group = null;
+    const items = [];
+    for (const it of s.items) {
+      if (it.group && it.group !== group) { group = it.group; items.push(h("div", { class: "sep" }, group)); }
+      items.push(h("button", { role: "menuitem", disabled: !!it.disabled, title: it.tooltip || null,
+        onclick: () => { closeMenus(); post(f, { type: "solve", solver: s.id, item: it.id }); } }, it.title));
+    }
+    return h("div", { class: "menu" },
+      h("span", { class: "btn-wrap", title: s.tooltip || null },
+        h("button", { class: "primary" + (s.busy ? " solving" : ""), "data-menu": id, disabled: !!s.disabled || !!s.busy }, s.title, " ", caret)),
+      h("div", { id, class: "dropdown", role: "menu" }, items));
+  }));
+}
+
+// ---- tabs and pages --------------------------------------------------------------
+
+function showTab(tab, { silent = false } = {}) {
+  S.tab = tab;
+  const f = activeFrame();
+  if (f && f.embeds && f.ready && !silent) {
+    const moduleTab = f.ui && f.ui.tabs.some(t => t.id === tab);
+    if (moduleTab) post(f, { type: "show", page: tab });
+    else if (tab === "settings" && f.ui.settings) post(f, { type: "show", page: "settings" });
+    else if (tab === "agent" && f.ui.agent) post(f, { type: "show", page: "agent" });
+  }
+  renderChrome();
+  renderPage();
+  if (tab === "settings") loadInfo();
+}
+
+// Which frame shows, and how tall: module tabs and the agent page fill the
+// main area; on Settings the module's section sits above the standard ones
+function layoutFrames() {
+  const f = activeFrame(), box = $("#frames"), page = $("#page");
+  for (const x of S.frames.values()) x.el.hidden = !f || x.key !== f.key;
+  let mode = "none";
+  if (f) {
+    const moduleTab = (f.ui && f.ui.tabs.some(t => t.id === S.tab)) || S.tab === "editor";
+    if (moduleTab || (S.tab === "agent" && f.ui && f.ui.agent)) mode = "full";
+    else if (S.tab === "settings" && f.ui && f.ui.settings) mode = "settings";
+  }
+  box.className = `frames ${mode}`;
+  box.style.height = mode === "settings" ? `${Math.max(f.height, 40)}px` : "";
+  page.hidden = mode === "full";
+  $("#main").className = mode === "full" ? "fill" : "";
+}
+
+function renderPage() {
+  layoutFrames();
+  const page = $("#page");
+  if (page.hidden) return;
+  let kids;
+  if (S.tab === "results") kids = resultsPage();
+  else if (S.tab === "issues") kids = issuesPage();
+  else if (S.tab === "agent") kids = agentPage();
+  else if (S.tab === "settings") kids = settingsPage();
+  else kids = projectPage();
+  page.replaceChildren(...[kids].flat().filter(Boolean));
+}
+
+function render() {
+  if (!S.project) S.active = null;
+  const f = activeFrame();
+  const known = ["project", ...STANDARD_TABS.map(([id]) => id)];
+  if (!known.includes(S.tab) && !(f && ((f.ui && f.ui.tabs.some(t => t.id === S.tab)) || (S.tab === "editor" && !f.ui)))) {
+    S.tab = f && f.ui && f.ui.tabs.length ? f.ui.tabs[0].id : "project";
+  }
+  renderChrome();
+  renderPage();
+}
+
+// ---- Project tab -----------------------------------------------------------------
+
+function projectActions() {
+  const p = S.project;
+  const projects = S.projects.filter(x => !p || x.name !== p.name);
+  return h("div", { class: "project-actions" },
+    h("button", { class: "primary", onclick: newProject, title: "Create a project in the projects folder" }, "New"),
+    h("div", { class: "menu" },
+      h("button", { "data-menu": "open-menu", title: "Open a project of the projects folder" }, "Open ▾"),
+      h("div", { id: "open-menu", class: "dropdown left", role: "menu" },
+        projects.length ? projects.map(x => h("a", { href: `#${enc(x.name)}`, class: "item", title: x.error || x.description || x.name, onclick: (e) => { e.preventDefault(); closeMenus(); go(x.name); } },
+          x.name, h("span", { class: "desc" }, x.error ? "unreadable record" : (x.description || ""))))
+          : h("div", { class: "note" }, "No other project in this folder"))),
+    h("button", { disabled: !p, onclick: () => guarded(saveAll), title: "Every open module editor saves its model (Ctrl+S)" }, "Save"),
+    h("button", { disabled: !p, onclick: saveProjectAs, title: "Copy the project and its files to a new project" }, "Save as…"),
+    h("span", { class: "spacer" }),
+    p ? h("button", { class: "small danger", onclick: deleteProject }, "Delete project") : null);
+}
+
+function welcome() {
   const root = S.meta ? S.meta.root : "";
   const eds = (S.meta && S.meta.editors) || [];
   return h("div", { class: "card welcome" },
     h("h1", {}, "Arras Energy"),
     h("p", {}, "Create and edit Arras Energy GridLAB-D models, and keep the files of each study together in a project."),
     h("ol", {},
-      h("li", {}, "Create a project. Each project is a folder in ", h("code", {}, root), " with ",
+      h("li", {}, "Create a project (", h("strong", {}, "New"), ") or open one (", h("strong", {}, "Open"), "). Each project is a folder in ", h("code", {}, root), " with ",
         h("code", {}, "models/"), ", ", h("code", {}, "data/"), ", ", h("code", {}, "runs/"), " and ", h("code", {}, "outputs/"), "."),
-      h("li", {}, "Add models (new, from a module editor's templates, or uploaded) and edit them in the editors of the modules they use, or as text."),
-      h("li", {}, "Prepare data, run simulations, and review outputs — planned.")),
+      h("li", {}, "Install the modules the project uses (the module dropdown in the top bar, or the module list below), and edit the active model in their editors."),
+      h("li", {}, "Run the solvers of the active module from the top bar; see Results and Issues.")),
     h("p", { class: "muted" }, eds.length ? `Module editors installed: ${eds.map((e) => `${e.title} (module ${e.module})`).join(", ")}.`
-      : "No module editor is installed; models open in the text editor."),
-    h("button", { class: "primary", onclick: newProject }, "New project"));
+      : "No module editor is installed."),
+    S.projects.length ? h("div", { class: "project-list" }, h("h2", {}, "Projects"), S.projects.map(x =>
+      h("a", { href: `#${enc(x.name)}`, title: x.error || x.description || x.name, onclick: (e) => { e.preventDefault(); go(x.name); } }, x.name, h("span", { class: "desc" }, x.error ? "unreadable record" : (x.description || ""))))) : null);
 }
 
-function toolCards() {
+function modulesSection() {
   const p = S.project;
-  return h("div", { class: "pipeline" }, (S.meta ? S.meta.tools : []).map((t) => {
-    const n = (p.folders[t.folder] || []).length;
-    let action;
-    if (t.name === "model") {
-      action = h("button", { class: "small", onclick: () => { S.folder = "models"; render(); } }, "Models");
-    } else {
-      action = h("button", { class: "small", onclick: () => { location.href = `/${t.name}/?project=${encodeURIComponent(p.name)}`; } }, "Open");
+  const input = h("input", { placeholder: "module name", pattern: "[A-Za-z_][A-Za-z0-9_]*", "aria-label": "Module to install", size: 16 });
+  const add = async () => {
+    const module = input.value.trim();
+    if (!module) return installModuleDialog();
+    await guarded(async () => {
+      toast(`Installing module ${module}…`);
+      const data = await api(projectApi("/modules/add"), { module });
+      S.meta = await api("/api/meta");
+      setProject(data);
+      await activateModule(module, { quiet: true });
+    });
+  };
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
+  const rows = p.modules.map(m => h("tr", { class: m.name === p.module ? "active" : null },
+    h("td", { class: "fname" }, m.name, m.name === p.module ? h("span", { class: "mod" }, "active") : null),
+    h("td", {}, m.installed ? `${m.distribution}${m.version ? ` ${m.version}` : ""}` : h("span", { class: "err" }, "not installed")),
+    h("td", {}, m.editor ? m.title : h("span", { class: "muted", title: m.hint || "" }, m.installed ? "no editor" : "–"),
+      !m.editor && m.hint ? h("div", { class: "hint" }, m.hint) : null),
+    h("td", {}, [m.used ? "used by the active model" : null, m.added ? "added" : null].filter(Boolean).join(", ")),
+    h("td", { class: "actions" },
+      m.editor && m.name !== p.module ? h("button", { class: "small", onclick: () => guarded(() => activateModule(m.name)) }, "Make active") : null,
+      h("button", { class: "small link danger", onclick: () => removeModule(m.name), title: "Remove the module and the objects that need it from every model of the project" }, "Remove"))));
+  return h("div", { class: "card" },
+    h("h2", {}, "Modules"),
+    p.modules.length ? h("table", { class: "files" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Module"), h("th", {}, "Distribution"), h("th", {}, "Editor"), h("th", {}, ""), h("th", {}, ""))),
+      h("tbody", {}, rows)) : h("div", { class: "empty-folder" }, "No modules yet: install one to edit the model in its editor."),
+    h("div", { class: "folder-bar" }, h("span", { class: "hint" }, S.meta.installs ? "Install a module: a missing distribution (arras-NAME) is installed with pip." : "Add an installed module (module installs are off)."), input,
+      h("button", { class: "small primary", onclick: add }, "Install module")));
+}
+
+function editItems(f) {
+  const p = S.project;
+  const items = [];
+  if (S.folder === "models") {
+    for (const m of f.editors || []) {
+      const row = p.modules.find(x => x.name === m);
+      if (row) items.push({ label: `Edit in ${row.title}`, run: async () => { await setActiveModel(f.name); await activateModule(m); } });
     }
-    return h("div", { class: "tool" },
-      h("h3", {}, t.title, h("span", { class: `badge ${t.status}` }, t.status)),
-      h("span", { class: "name" }, t.name),
-      h("p", {}, t.summary),
-      h("div", { class: "foot" }, h("span", { class: "muted" }, `${t.folder}/ · ${n} file${n === 1 ? "" : "s"}`), action));
-  }));
+  }
+  if (S.meta.text_formats.includes(f.ext)) items.push({ label: "Edit as text", run: () => openText(S.folder, f.name) });
+  return items;
 }
 
 function fileRow(f) {
   const p = S.project;
-  const href = `/api/projects/${encodeURIComponent(p.name)}/file/${S.folder}/${encodeURIComponent(f.name)}`;
-  const menu = S.folder === "models" ? editMenu(f) : (S.meta.text_formats.includes(f.ext) ?
-    [{ label: "Edit as text", run: () => openText(S.folder, f.name) }] : []);
-  const running = S.running.filter((r) => r.project === p.name && r.file === f.name);
+  const href = projectApi(`/file/${S.folder}/${enc(f.name)}`);
+  const menu = editItems(f);
   let edit = null;
-  if (menu.length === 1) {
-    edit = h("button", { class: "small primary", onclick: menu[0].run, title: menu[0].label }, menu[0].label.startsWith("Install") ? "Install…" : "Edit");
-  } else if (menu.length > 1) {
-    const sel = h("select", { class: "edit-menu", title: "Choose an editor", onchange: (e) => { const i = e.target.value; e.target.value = ""; if (i !== "") menu[+i].run(); } },
+  if (menu.length === 1) edit = h("button", { class: "small", onclick: menu[0].run, title: menu[0].label }, menu[0].label);
+  else if (menu.length > 1) {
+    edit = h("select", { class: "edit-menu", title: "Choose an editor", onchange: (e) => { const i = e.target.value; e.target.value = ""; if (i !== "") menu[+i].run(); } },
       h("option", { value: "" }, "Edit…"), menu.map((m, i) => h("option", { value: i }, m.label)));
-    edit = sel;
   }
-  const mods = S.folder === "models" && (f.modules || []).length ?
+  const isModel = S.folder === "models";
+  const mods = isModel && (f.modules || []).length ?
     h("span", { class: "mods" }, f.modules.map((m) => h("span", { class: `mod${(f.missing || []).includes(m) ? " missing" : ""}`,
       title: (f.missing || []).includes(m) ? `module ${m}: arras-${m} is not installed` : `module ${m}` }, m))) : null;
-  return h("tr", {},
+  return h("tr", { class: isModel && f.name === p.model ? "active" : null },
+    isModel ? h("td", { class: "pick" }, h("input", { type: "radio", name: "active-model", checked: f.name === p.model, title: "Active model: the module editors edit it",
+      onchange: () => guarded(() => setActiveModel(f.name)) })) : null,
     h("td", { class: "fname" }, f.name, mods),
     h("td", { class: "num" }, size(f.size)),
     h("td", {}, when(f.modified)),
-    h("td", { class: "actions" },
-      running.map((r) => h("a", { href: r.url, target: "_blank" }, h("button", { class: "link small", title: `Show the running ${r.title} editor` }, `Show ${r.title}`))),
-      edit,
-      h("a", { href: `${href}?download=1` }, h("button", { class: "link small", title: "Download" }, "Download")),
+    h("td", { class: "actions" }, edit,
+      // download: no page navigation, so the browser does not ask to leave
+      h("a", { href: `${href}?download=1`, download: f.name }, h("button", { class: "link small", title: "Download" }, "Download")),
       h("button", { class: "link small", onclick: () => renameFile(f.name) }, "Rename"),
       h("button", { class: "link small danger", onclick: () => removeFile(f.name) }, "Delete")));
 }
 
-function folderView() {
+function filesSection() {
   const p = S.project;
   const folders = S.meta.folders;
   const files = p.folders[S.folder] || [];
   const input = h("input", { type: "file", multiple: true, hidden: true, onchange: (e) => upload(e.target.files) });
+  const isModel = S.folder === "models";
   const box = h("div", { class: "folder" },
     h("div", { class: "folder-bar" },
-      h("span", { class: "hint" }, folders[S.folder], " — drop files here to upload"),
-      S.folder === "models" ? h("button", { class: "small primary", onclick: newModel }, "New model") : null,
+      h("span", { class: "hint" }, folders[S.folder], isModel ? " — the checked model is the active model" : "", " — drop files here to upload"),
+      isModel ? h("button", { class: "small", onclick: newModel }, "New model") : null,
       h("button", { class: "small", onclick: () => input.click() }, "Upload…"), input),
     files.length ?
       h("table", { class: "files" },
-        h("thead", {}, h("tr", {}, h("th", {}, "File"), h("th", { style: "text-align:right" }, "Size"), h("th", {}, "Modified"), h("th", {}, ""))),
+        h("thead", {}, h("tr", {}, isModel ? h("th", { title: "Active model" }, "Active") : null, h("th", {}, "File"), h("th", { style: "text-align:right" }, "Size"), h("th", {}, "Modified"), h("th", {}, ""))),
         h("tbody", {}, files.map(fileRow))) :
-      h("div", { class: "empty-folder" }, `No files in ${S.folder}/ yet.`));
+      h("div", { class: "empty-folder" }, `No files in ${S.folder}/ yet.` + (isModel ? " Installing a module creates the model." : "")));
   box.addEventListener("dragover", (e) => { e.preventDefault(); box.classList.add("drag"); });
   box.addEventListener("dragleave", () => box.classList.remove("drag"));
   box.addEventListener("drop", (e) => { e.preventDefault(); box.classList.remove("drag"); upload(e.dataTransfer.files); });
-  return [
+  const planned = (S.meta.tools || []).filter(t => t.status === "planned");
+  return h("div", { class: "files-section" },
     h("div", { class: "tabs" }, Object.keys(folders).map((name) =>
-      h("button", { class: name === S.folder ? "active" : null, onclick: () => { S.folder = name; render(); } },
+      h("button", { class: name === S.folder ? "active" : null, onclick: () => { S.folder = name; renderPage(); } },
         `${name}/`, h("span", { class: "count" }, (p.folders[name] || []).length)))),
-    box];
+    box,
+    planned.length ? h("p", { class: "muted tools-note" }, "Planned tools: ", planned.map((t, i) => [i ? ", " : "",
+      // location.replace(): no history entry, so that Exit can still close the window (16.22)
+      h("a", { href: `/${t.name}/?project=${enc(p.name)}`, title: t.summary,
+        onclick: (e) => { e.preventDefault(); S.navigating = true; location.replace(e.currentTarget.href); } }, t.title)])) : null);
 }
 
-function render() {
-  renderSidebar();
-  const main = document.getElementById("main");
+function projectPage() {
   const p = S.project;
-  if (!p || !S.meta) { main.replaceChildren(renderWelcome()); document.title = "Arras Energy"; return; }
-  document.title = `${p.name} · Arras Energy`;
+  if (!p || !S.meta) return [projectActions(), welcome()];
   const desc = h("input", { class: "desc-input", value: p.description || "", placeholder: "Add a description…",
     onchange: (e) => saveDescription(e.target.value), onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); } });
-  main.replaceChildren(
+  return [projectActions(),
     h("div", { class: "project-head" },
       h("div", { class: "title" }, h("h1", {}, p.name), desc,
-        h("div", { class: "meta" }, h("code", {}, p.path), ` · created ${when(p.created)} · modified ${when(p.modified)}`)),
-      h("button", { class: "small danger", onclick: deleteProject }, "Delete project")),
-    toolCards(),
-    ...folderView());
+        h("div", { class: "meta" }, h("code", {}, p.path), ` · created ${when(p.created)} · modified ${when(p.modified)}`,
+          p.model ? [" · active model ", h("code", {}, `models/${p.model}`)] : " · no model yet"))),
+    modulesSection(),
+    filesSection()];
 }
 
-// ---- start -----------------------------------------------------------------
+// ---- Results and Issues (sent by the active module) ---------------------------------
 
-async function start() {
-  document.getElementById("new-project-btn").onclick = newProject;
-  document.getElementById("exit-btn").onclick = exitServer;
+function noModule(what) {
+  const f = activeFrame();
+  if (!S.project) return h("div", { class: "empty" }, h("div", { class: "big" }, "No project"), "Create or open a project on the Project tab.");
+  if (!f) return h("div", { class: "empty" }, h("div", { class: "big" }, "No module editor"), `Install a module with an editor to see ${what}.`);
+  if (!f.embeds) return h("div", { class: "empty" }, h("div", { class: "big" }, f.title), `${f.title} shows ${what} in its own page (the ${f.title} tab).`);
+  return null;
+}
+
+function sortedTable(t) {
+  const st = S.resSort[t.title];
+  const keyOf = (v) => { const x = typeof v === "number" ? v : parseFloat(v); return Number.isFinite(x) ? x : (v === null || v === "" || v === "–" ? null : String(v)); };
+  const rows = t.rows.map((r, i) => ({ r, i, keys: r.map(keyOf) }));
+  if (st) rows.sort((a, b) => {
+    const p = a.keys[st.col], q = b.keys[st.col];
+    if (p === null || q === null) return (p === null) - (q === null) || a.i - b.i;
+    const c = typeof p === "number" && typeof q === "number" ? p - q : String(p).localeCompare(String(q), undefined, { numeric: true });
+    return st.dir * c || a.i - b.i;
+  });
+  const ths = t.columns.map((c, j) => h("th", { class: "sortable" + (st && st.col === j ? (st.dir > 0 ? " asc" : " desc") : ""),
+    title: "Sort by this column (click again to reverse, a third time to restore)",
+    onclick: () => { const cur = S.resSort[t.title]; S.resSort[t.title] = !cur || cur.col !== j ? { col: j, dir: 1 } : cur.dir === 1 ? { col: j, dir: -1 } : null; renderPage(); } }, c));
+  return h("div", { class: "res-block" + (t.wide ? " wide" : "") }, h("h3", {}, t.title),
+    h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ths)),
+      h("tbody", {}, rows.map(x => h("tr", {}, x.r.map(v => h("td", {}, v === null || v === undefined ? "–" : String(v)))))))));
+}
+
+// ---- Results plots ---------------------------------------------------------------
+// A results `plots` entry (arras.editor docs, decision 16.19) is drawn with the
+// vendored Plotly (static/vendor/plotly-basic.min.js, MIT), loaded on first use.
+let plotlyLoad = null;
+function loadPlotly() {
+  if (window.Plotly) return Promise.resolve(window.Plotly);
+  plotlyLoad = plotlyLoad || new Promise((ok, fail) => {
+    const s = document.createElement("script");
+    s.src = "/static/vendor/plotly-basic.min.js";
+    s.onload = () => ok(window.Plotly);
+    s.onerror = () => { plotlyLoad = null; fail(new Error("could not load the plotting library")); };
+    document.head.append(s);
+  });
+  return plotlyLoad;
+}
+
+// The plot elements are kept across renders (by frame and plot title), so that
+// Plotly.react keeps the zoom (uirevision) when the step or the results change.
+const plotEls = new Map();
+function plotView(f, r, p) {
+  const key = `${f.key}|${p.title}`;
+  let el = plotEls.get(key);
+  if (!el) { el = h("div", { class: "res-plot" }); plotEls.set(key, el); }
+  const axes = p.axes && p.axes.length ? p.axes : [""], n = Math.min(axes.length, 3), extra = Math.max(0, n - 2);
+  const traces = p.series.map(sr => ({ type: "scatter", mode: "lines+markers", marker: { size: 4 }, name: sr.name, x: p.x.values, y: sr.values,
+    ...(sr.axis > 1 && sr.axis <= n ? { yaxis: `y${sr.axis}` } : {}), ...(sr.dash ? { line: { dash: sr.dash } } : {}) }));
+  const layout = {
+    uirevision: p.title, height: 380, margin: { l: 60, r: n > 1 ? 60 + 50 * extra : 20, t: 10, b: 50 },
+    hovermode: "x unified", legend: { orientation: "h", y: -0.2 },
+    xaxis: { title: { text: p.x.title || "" }, type: p.x.date ? "date" : "linear", domain: [0, extra ? 0.9 : 1] },
+    yaxis: { title: { text: axes[0] }, zeroline: true },
+    ...(n > 1 ? { yaxis2: { title: { text: axes[1] }, overlaying: "y", side: "right", showgrid: false } } : {}),
+    ...(n > 2 ? { yaxis3: { title: { text: axes[2] }, overlaying: "y", side: "right", anchor: "free", position: 1, showgrid: false } } : {}),
+  };
+  const cur = p.current !== undefined && p.current !== null ? p.x.values[p.current] : undefined;
+  if (cur !== undefined) layout.shapes = [{ type: "line", xref: "x", yref: "paper", x0: cur, x1: cur, y0: 0, y1: 1, line: { color: "#c47f17", width: 1.5, dash: "dot" } }];
+  const name = (p.filename || p.title || "plot").replace(/[^\w.-]+/g, "_");
+  // no "Share chart" (it uploads the data to Chart Studio) and no selection tools
+  const config = { responsive: true, displaylogo: false, scrollZoom: true, showSendToCloud: false,
+    modeBarButtonsToRemove: ["sendDataToCloud", "select2d", "lasso2d"], toImageButtonOptions: { format: "png", filename: name, scale: 2 } };
+  const steps = !!(r.steps && r.steps.labels && r.steps.labels.length === p.x.values.length);
+  loadPlotly().then(P => {
+    P.react(el, traces, layout, config);
+    el.onPick = steps ? (i => post(f, { type: "step", step: i })) : null;
+    if (!el.dataset.bound) {  // a click on a point chooses that step
+      el.dataset.bound = "1";
+      el.on("plotly_click", ev => { const pt = ev.points && ev.points[0]; if (pt && el.onPick) el.onPick(pt.pointIndex); });
+    }
+  }).catch(err => { el.replaceChildren(h("div", { class: "empty" }, `No plot: ${err.message}`)); });
+  return h("div", { class: "res-plot-wrap" }, el,
+    h("div", { class: "hint" }, "Drag to zoom, double-click to reset; the toolbar pans, zooms and saves the plot as a PNG. "
+      + (steps ? "Click a point to show that step. " : "") + "Click a legend entry to hide or show it."));
+}
+function plotBlock(f, r, p) {
+  return h("div", { class: "res-block wide" }, h("h3", {}, p.title), plotView(f, r, p));
+}
+// a table with a plot: Data/Plot tabs choose its rows or its plot
+function tablePlotBlock(f, r, t, p) {
+  const view = S.resView[t.title] === "plot" ? "plot" : "data";
+  const tab = (key, text) => h("button", { role: "tab", class: "res-tab" + (view === key ? " active" : ""), "aria-selected": String(view === key),
+    onclick: () => { S.resView[t.title] = key; renderPage(); } }, text);
+  const bar = h("span", { class: "res-tabs", role: "tablist", "aria-label": `${t.title} view` }, tab("data", "Data"), tab("plot", "Plot"));
+  if (view === "data") {
+    const block = sortedTable(t);
+    block.querySelector("h3").append(bar);
+    return block;
+  }
+  return h("div", { class: "res-block wide" }, h("h3", {}, t.title, bar), plotView(f, r, p));
+}
+
+function resultsPage() {
+  const none = noModule("results");
+  if (none) return none;
+  const f = activeFrame(), r = f.results;
+  if (!r) return h("div", { class: "empty" }, h("div", { class: "big" }, "No results yet"), `Run a solver of ${f.title} from the top bar. Any edit clears the results.`);
+  const kids = [h("h2", { class: "res-title" }, r.title || "Results", r.status_text ? h("span", { class: `status ${r.status || ""}` }, r.status_text) : null)];
+  if (r.steps && r.steps.labels && r.steps.labels.length) {
+    const n = r.steps.labels.length, k = r.steps.current || 0;
+    kids.push(h("div", { class: "step-picker" }, h("span", {}, "Step"),
+      h("button", { disabled: k === 0, onclick: () => post(f, { type: "step", step: k - 1 }) }, "◀"),
+      h("select", { onchange: (e) => post(f, { type: "step", step: +e.target.value }) },
+        r.steps.labels.map((l, i) => h("option", { value: i, selected: i === k }, `${i + 1}: ${l}`))),
+      h("button", { disabled: k === n - 1, onclick: () => post(f, { type: "step", step: k + 1 }) }, "▶"),
+      h("span", { class: "hint" }, `of ${n}`)));
+  }
+  if (r.cards && r.cards.length) kids.push(h("div", { class: "cards" }, r.cards.map(c =>
+    h("div", { class: "card stat" }, h("div", { class: "k" }, c.label), h("div", { class: `v ${c.status || ""}` }, c.value)))));
+  if (r.actions && r.actions.length) kids.push(h("div", { class: "res-actions" }, r.actions.map(a =>
+    h("button", { title: a.tooltip || null, onclick: () => post(f, { type: "action", id: a.id }) }, a.title))));
+  // a plot with `table` is the Plot view of that table (Data/Plot tabs); the others follow the tables
+  const plots = (r.plots || []).filter(p => p && p.x && p.series), tables = r.tables || [];
+  const linked = new Map(plots.filter(p => p.table && tables.some(t => t.title === p.table)).map(p => [p.table, p]));
+  const blocks = tables.map(t => linked.has(t.title) ? tablePlotBlock(f, r, t, linked.get(t.title)) : sortedTable(t))
+    .concat(plots.filter(p => !linked.has(p.table) || linked.get(p.table) !== p).map(p => plotBlock(f, r, p)));
+  if (blocks.length) kids.push(h("div", { class: "res-grid" }, blocks));
+  if (r.log !== undefined && r.log !== null) kids.push(h("details", { open: r.status === "fail" }, h("summary", {}, "Solver report"), h("pre", { class: "log" }, r.log || "(no output)")));
+  for (const n of r.notes || []) kids.push(h("div", { class: "res-block notes" }, h("h3", {}, n.title), n.items && n.items.length ? h("ul", {}, n.items.map(x => h("li", {}, x))) : null));
+  return kids;
+}
+
+function gotoIssue(f, target) {
+  post(f, { type: "goto", goto: target });
+}
+
+function issuesPage() {
+  const none = noModule("issues");
+  if (none) return none;
+  const f = activeFrame();
+  if (!f.issues.length) return h("div", { class: "empty" }, h("div", { class: "big" }, "No issues found"), `${f.title} reports no errors or warnings.`);
+  const sorted = [...f.issues].sort((a, b) => (a.level === b.level ? 0 : a.level === "error" ? -1 : 1));
+  return sorted.map(is => {
+    const row = h("div", { class: "issue" + (is.goto || is.detail ? " link" : ""), onclick: () => {
+        if (is.detail) { is.open = !is.open; renderPage(); } else if (is.goto) gotoIssue(f, is.goto);
+      } },
+      h("span", { class: `lvl ${is.level}` }, is.level), h("span", { class: "where" }, is.where || ""), h("span", {}, is.message));
+    if (!is.detail || !is.open) return row;
+    const d = is.detail;
+    return [row, h("div", { class: "issue-detail" }, h("p", {}, d.explain || ""),
+      d.constraints && d.constraints.length ? h("table", { class: "constraints" },
+        h("thead", {}, h("tr", {}, h("th", {}, "Element"), h("th", {}, "Constraint"), h("th", {}, "Value"))),
+        h("tbody", {}, d.constraints.map(c => h("tr", {},
+          h("td", {}, c.goto ? h("a", { href: "#", onclick: (e) => { e.preventDefault(); gotoIssue(f, c.goto); } }, c.element || "") : (c.element || "")),
+          h("td", {}, c.constraint || ""), h("td", { class: "num" }, c.value || ""))))) : null,
+      d.more ? h("div", { class: "muted" }, `${d.more} more not listed`) : null)];
+  });
+}
+
+function agentPage() {
+  const none = noModule("agent sessions");
+  if (none) return none;
+  const f = activeFrame();
+  return h("div", { class: "empty" }, h("div", { class: "big" }, "No agent"), `${f.title} has no agent sessions. The agent settings are on the Settings tab.`);
+}
+
+// ---- Settings (module settings above the standard ones) ---------------------------------
+
+// The globals of `module` (default: the active module, for its units) in the active model
+async function loadInfo(module) {
+  const p = S.project;
+  module = module || (p && p.module);
+  if (!p || !module || S.info[module] || S.infoError[module]) return;
   try {
-    S.meta = await api("/api/meta");
-    document.getElementById("root").textContent = S.meta.root;
-    document.getElementById("version").textContent = `v${S.meta.version}`;
+    S.info[module] = await api(projectApi(`/globals?module=${enc(module)}`));
+  } catch (err) {
+    S.infoError[module] = err.message;
+  }
+  if (S.tab === "settings") renderPage();
+}
+
+function saveSettings() {
+  store(SETTINGS_KEY, S.settings);
+  for (const f of S.frames.values()) if (f.ready) post(f, settingsMessage());
+}
+
+const CORE = "arras";  // the globals that belong to no module, which every project has
+
+function globalInput(module, g, locked) {
+  const edits = S.globalsEdit[module] || (S.globalsEdit[module] = {});
+  const value = g.name in edits ? edits[g.name] : g.value ?? "";
+  const set = (v) => { if (v === (g.value ?? "")) delete edits[g.name]; else edits[g.name] = v; renderPage(); };
+  const readonly = locked || !["PUBLIC", "REFERENCE"].includes(g.access);
+  if (g.type === "enumeration" && g.keywords.length) {
+    return h("select", { disabled: readonly, onchange: (e) => set(e.target.value) }, g.keywords.map(k => h("option", { value: k, selected: k === value }, k)));
+  }
+  if (g.type === "bool") {
+    return h("select", { disabled: readonly, onchange: (e) => set(e.target.value) }, ["TRUE", "FALSE"].map(k => h("option", { value: k, selected: k === String(value).toUpperCase() }, k)));
+  }
+  const shown = g.unit && typeof value === "string" ? value.replace(new RegExp(`\\s*${g.unit.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`), "").replace(/^\+/, "") : value;
+  return h("input", { value: shown, disabled: readonly, size: g.type.startsWith("char") || g.type === "timestamp" ? 30 : 12, spellcheck: "false",
+    onchange: (e) => set(e.target.value.trim() === "" ? "" : (g.unit && g.type === "double" ? `${e.target.value.trim()} ${g.unit}` : e.target.value.trim())) });
+}
+
+async function applyGlobals(module) {
+  const p = S.project, values = { ...(S.globalsEdit[module] || {}) };
+  if (!Object.keys(values).length) return;
+  if (dirtyFrames().length && !(await saveAll())) return;
+  try {
+    S.info[module] = await api(projectApi("/globals"), { module, values });
+    S.globalsEdit[module] = {};
+    S.info = { [module]: S.info[module] };  // the other tabs read the rewritten model again
+    S.infoError = {};
+    toast(`Changed ${Object.keys(values).join(", ")} in models/${S.project.model || ""}`);
+    await reloadEditors();
   } catch (err) {
     toast(err.message, true);
   }
-  await guarded(loadProjects);
-  window.addEventListener("hashchange", () => loadProject(decodeURIComponent(location.hash.slice(1))));
-  await loadProject(decodeURIComponent(location.hash.slice(1)));
-  loadRunning();
-  setInterval(loadRunning, 5000);
-  // refresh file lists when returning from a tool tab (models saved there)
-  window.addEventListener("focus", () => { if (S.project) loadProject(S.project.name); loadRunning(); });
+}
+
+// Globals by module, one tab each: arras (the globals of no module) and the project's modules
+function globalsGroup() {
+  const p = S.project;
+  if (!p) return [h("h2", {}, "Globals"), h("div", { class: "hint" }, "No project.")];
+  const modules = [CORE, ...p.modules.filter(m => m.installed).map(m => m.name)];
+  if (!modules.includes(S.globalsTab)) S.globalsTab = p.module && modules.includes(p.module) ? p.module : CORE;
+  const module = S.globalsTab;
+  loadInfo(module);
+  const edits = S.globalsEdit[module] || {};
+  const tabs = h("div", { class: "tabs globals-tabs", role: "tablist" }, modules.map(m => {
+    const n = Object.keys(S.globalsEdit[m] || {}).length;
+    return h("button", { role: "tab", "aria-selected": String(m === module), class: m === module ? "active" : null,
+      title: m === CORE ? "The globals of arras that belong to no module (clock, start and stop times, ...), in every project" : `The globals of module ${m}`,
+      onclick: () => { S.globalsTab = m; renderPage(); } }, m, n ? h("span", { class: "count changed-count" }, n) : null);
+  }));
+  const head = [h("h2", {}, "Globals"), tabs];
+  const info = S.info[module];
+  if (S.infoError[module]) return [...head, h("div", { class: "err" }, S.infoError[module])];
+  if (!info) return [...head, h("div", { class: "hint" }, "Reading the model…")];
+  const changed = Object.keys(edits).length;
+  const q = S.globalsFilter.toLowerCase();
+  const shown = info.globals.filter(g => !q || g.name.toLowerCase().includes(q) || (g.description || "").toLowerCase().includes(q));
+  const filter = h("input", { type: "search", class: "globals-filter", placeholder: `Filter ${info.globals.length} globals`, value: S.globalsFilter,
+    "aria-label": "Filter the globals", oninput: (e) => { S.globalsFilter = e.target.value; renderPage(); const el = $(".globals-filter"); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } } });
+  const locked = !!info.warning;  // arras.model cannot read the model: defaults, read-only
+  return [...head,
+    locked ? h("div", { class: "err globals-warning" }, `models/${p.model}: ${info.warning}`) :
+    h("div", { class: "hint" }, p.model ? `Values in models/${p.model}. Applying rewrites the model file with arras.model (comments and macros are not kept) and restarts the module editors.` : "Default values: the project has no model yet."),
+    filter,
+    h("table", { class: "globals" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Global"), h("th", {}, "Value"), h("th", {}, "Unit"), h("th", {}, "Description"))),
+      h("tbody", {}, shown.map(g => h("tr", { class: g.name in edits ? "changed" : null },
+        h("td", { class: "fname", title: `${module === CORE ? "" : `${module}::`}${g.name} (${g.type}, ${g.access.toLowerCase()})` }, g.name),
+        h("td", {}, globalInput(module, g, locked)), h("td", { class: "muted" }, g.unit || ""), h("td", { class: "muted" }, g.description))))),
+    shown.length ? null : h("div", { class: "hint" }, "No global matches the filter."),
+    h("div", { class: "row-buttons" },
+      h("button", { class: "primary", disabled: !changed, onclick: () => applyGlobals(module) }, changed ? `Apply ${changed} change${changed > 1 ? "s" : ""}` : "Apply"),
+      h("button", { disabled: !changed, onclick: () => { S.globalsEdit[module] = {}; renderPage(); } }, "Revert"))];
+}
+
+function precisionGroup() {
+  const p = S.project, f = activeFrame();
+  const units = [...((f && f.ui && f.ui.units) || [])];
+  const info = p && p.module && S.info[p.module];
+  for (const u of (info && info.units) || []) if (!units.some(x => x.key === u)) units.push({ key: u, label: u, default: null });
+  const prec = S.settings.precision;
+  const rows = units.map(u => h("label", {}, h("span", { title: u.key }, u.label),
+    h("input", { type: "number", min: 0, max: 15, step: 1, class: "num", placeholder: u.default === null || u.default === undefined ? "full" : String(u.default),
+      value: u.key in prec ? (prec[u.key] ?? "") : "", "aria-label": `Decimal places for ${u.label}`,
+      onchange: (e) => {
+        const t = e.target.value.trim(), n = Math.round(Number(t));
+        if (t === "") delete prec[u.key]; else prec[u.key] = Number.isFinite(n) ? Math.min(15, Math.max(0, n)) : null;
+        saveSettings();
+      } })));
+  return [h("h2", {}, "Display precision"),
+    units.length ? h("div", { class: "settings-group" }, rows) : h("div", { class: "hint" }, "No units: open a module editor."),
+    h("div", { class: "hint" }, "Decimal places shown for values in each unit used by the classes of the active module; blank uses the module editor's default (the placeholder)."),
+    h("div", {}, h("button", { onclick: () => { S.settings.precision = {}; saveSettings(); renderPage(); } }, "Reset to defaults"))];
+}
+
+function importGroup() {
+  return [h("h2", {}, "Data import"),
+    h("div", { class: "settings-group" }, h("label", {}, h("span", {}, "Missing values"),
+      h("select", { "aria-label": "Missing values when importing", onchange: (e) => { S.settings.dropna = e.target.value; saveSettings(); } },
+        DROPNA_CHOICES.map(([v, t]) => h("option", { value: v, selected: v === S.settings.dropna }, t))))),
+    h("div", { class: "hint" }, "Applied when a module editor reads table rows, series, or panels from data files, before the data is checked.")];
+}
+
+function agentGroup() {
+  const f = activeFrame(), a = S.settings.agent;
+  const set = (key, value) => { a[key] = value; saveSettings(); renderPage(); };
+  const agents = (f && f.ui && f.ui.agents) || Object.keys(AGENT_NAMES);
+  const rows = [
+    h("label", {}, h("span", {}, "Agent"), h("select", { "aria-label": "Agent", onchange: (e) => set("agent", e.target.value) },
+      agents.map(x => h("option", { value: x, selected: a.agent === x }, AGENT_NAMES[x] || x)))),
+    h("label", {}, h("span", {}, "API key"), h("select", { "aria-label": "API key source", onchange: (e) => set("keySource", e.target.value) },
+      h("option", { value: "default", selected: a.keySource === "default" }, "Server default (ANTHROPIC_API_KEY or ~/.anthropic)"),
+      h("option", { value: "text", selected: a.keySource === "text" }, "Key text"),
+      h("option", { value: "file", selected: a.keySource === "file" }, "Key file on the server")))];
+  if (a.keySource === "text") rows.push(h("label", {}, h("span", {}, "Key text"), h("input", { type: "password", class: "wide", value: a.key, autocomplete: "off",
+    spellcheck: "false", placeholder: "sk-ant-…", onchange: (e) => { a.key = e.target.value.trim(); saveSettings(); } })));
+  else if (a.keySource === "file") rows.push(h("label", {}, h("span", {}, "Key file"), h("input", { class: "wide", value: a.keyFile, spellcheck: "false",
+    placeholder: "e.g. ~/.anthropic-arras", onchange: (e) => { a.keyFile = e.target.value.trim(); saveSettings(); } })));
+  return [h("h2", {}, "Agents"), h("div", { class: "settings-group" }, rows),
+    h("div", { class: "hint" }, "Used by new agent sessions of the module editors. Key text is kept in this browser's storage in plain text; a key file keeps it on the server machine."),
+    h("div", {}, h("button", { onclick: () => { S.settings.agent = { ...AGENT_DEFAULTS }; saveSettings(); renderPage(); } }, "Reset to defaults"))];
+}
+
+function settingsPage() {
+  const f = activeFrame();
+  return h("div", { class: "settings" },
+    f && f.ui && !f.ui.settings ? h("div", { class: "hint" }, `${f.title} has no settings of its own.`) : null,
+    globalsGroup(), precisionGroup(), importGroup(), agentGroup());
+}
+
+// ---- exit ------------------------------------------------------------------------
+
+// Exit: after the user confirms ("Exit without saving changes?" when a module
+// editor has unsaved changes), stop the server and every module editor it
+// started, and close the window. Browsers let a page close only a tab whose
+// history has one entry (or that a script opened): the page never adds
+// entries (setHash), and otherwise says that the tab can be closed.
+function exitServer() {
+  const stop = async () => {
+    S.exited = true;
+    try { await api("/api/exit", {}); } catch (_) { /* already stopped */ }
+    closeFrames();
+    window.close();
+    $("#tabs").replaceChildren();
+    $("#solvers").replaceChildren();
+    $("#main").className = "";
+    $("#page").hidden = false;
+    $("#page").replaceChildren(h("div", { class: "card" }, h("h1", {}, "Arras Energy stopped"),
+      h("p", { class: "muted" }, "You can close this tab. Run arras --edit to start Arras Energy again.")));
+  };
+  const dirty = [...S.frames.values()].filter(f => f.state && f.state.dirty);
+  const dlg = $("#dialog"), form = $("#dialog-form");
+  form.replaceChildren(h("h2", {}, dirty.length ? "Exit without saving changes?" : "Exit Arras Energy?"),
+    h("p", {}, dirty.length
+      ? `${dirty.map(f => `${f.title} (${f.file})`).join(", ")} ${dirty.length > 1 ? "have" : "has"} unsaved changes, which are lost.`
+      : "This stops the Arras Energy server and every module editor it started, and closes this window."),
+    h("div", { class: "buttons" },
+      h("button", { type: "button", class: "primary", onclick: () => dlg.close() }, "No"),
+      h("button", { type: "button", class: "primary danger-fill", onclick: () => { dlg.close(); guarded(stop); } }, "Yes")));
+  form.onsubmit = (e) => e.preventDefault();
+  dlg.showModal();
+}
+
+// Closing the window does what Exit does (16.22): the browser asks first (in
+// its own words: browsers do not show a page's text), and when the user
+// leaves, the page sends POST /api/exit/beacon and the server stops after a
+// short wait, so a reload keeps it running. The planned tools' links
+// (S.navigating) leave without asking.
+function closing() { return !S.exited && !S.navigating; }
+
+// ---- start -----------------------------------------------------------------------
+
+async function start() {
+  document.addEventListener("click", (e) => {
+    const m = e.target.closest("[data-menu]");
+    if (m) {
+      const d = document.getElementById(m.dataset.menu), open = d.classList.contains("open");
+      closeMenus();
+      if (!open) { if (d.id === "root-menu") { S.browse = null; renderRootMenu(); } d.classList.add("open"); }
+      return;
+    }
+    const tab = e.target.closest("#tabs [data-tab]");
+    if (tab) { closeMenus(); return showTab(tab.dataset.tab); }
+    if (!e.target.closest(".dropdown")) closeMenus();
+  });
+  $("#exit-btn").onclick = exitServer;
+  // the brand opens no project without a history entry (Exit closes only a tab with one, 16.22)
+  $(".brand").onclick = (e) => { e.preventDefault(); go(""); };
+  $("#undo-btn").onclick = () => post(activeFrame(), { type: "undo" });
+  $("#redo-btn").onclick = () => post(activeFrame(), { type: "redo" });
+  const name = $("#project-name");
+  name.addEventListener("change", () => renameProject(name.value));
+  name.addEventListener("keydown", (e) => { if (e.key === "Enter") name.blur(); if (e.key === "Escape") { name.value = S.project ? S.project.name : ""; name.blur(); } });
+  document.addEventListener("keydown", (e) => {
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === "s" && S.project) { e.preventDefault(); guarded(saveAll); }
+    const inField = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName);
+    if (mod && e.key.toLowerCase() === "z" && !inField && activeFrame()) { e.preventDefault(); post(activeFrame(), { type: e.shiftKey ? "redo" : "undo" }); }
+  });
+  window.addEventListener("beforeunload", (e) => { if (closing()) { e.preventDefault(); e.returnValue = ""; } });
+  window.addEventListener("pagehide", () => {  // reached only after the user chose to leave
+    if (!S.exited && S.meta && S.meta.exit_token) {
+      navigator.sendBeacon("/api/exit/beacon", new Blob([JSON.stringify({ token: S.meta.exit_token })], { type: "application/json" }));
+    }
+  });
+  window.addEventListener("pageshow", (e) => { if (e.persisted) S.navigating = false; });  // back from the back-forward cache
+  try {
+    await loadMeta();
+    await loadProjects();
+  } catch (err) {
+    toast(err.message, true);
+  }
+  render();
+  window.addEventListener("hashchange", () => openProject(decodeURIComponent(location.hash.slice(1))));
+  let first = decodeURIComponent(location.hash.slice(1));
+  if (!first) {
+    const last = recall(PROJECT_KEY, null);
+    if (last && S.projects.some(p => p.name === last)) first = last;
+  }
+  await openProject(first);
+  // file lists change when the text editor (another tab) saves
+  window.addEventListener("focus", () => { if (S.project && S.tab === "project") reloadProject().catch(() => {}); });
 }
 
 start();

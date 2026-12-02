@@ -5,6 +5,7 @@ import os
 import sys
 import json
 import doctest
+import urllib.error
 import importlib.metadata
 
 import pytest
@@ -82,7 +83,7 @@ def test_editor_base():
     with pytest.raises(EditorError):
         editor.new_model("x.glm")
     assert editor.templates() == []
-    assert FakeEditor().to_dict() == {"module": "fake", "title": "Fake editor", "formats": ["glm", "fake"],
+    assert FakeEditor().to_dict() == {"module": "fake", "title": "Fake editor", "formats": ["glm", "fake"], "embeds": False,
         "templates": ["blank"], "new_formats": ["glm"]}
 
 class _Entry:
@@ -198,20 +199,56 @@ def test_main_edit_dispatch(monkeypatch):
     calls = []
     monkeypatch.setattr(arras.editor.cli, "main", lambda argv: calls.append(argv) or 7)
     assert main(["--edit", "-P", "x"]) == 7
-    assert calls == [["-P", "x"]]
+    assert main(["-P", "y"]) == 7 # the editor is the default (2.1)
+    assert main([]) == 7
+    assert calls == [["-P", "x"], ["-P", "y"], []]
+    assert main(["--edit", "--run", "m.glm"]) == 1 # ARGERR
+
+def test_main_help(capsys):
+    """`arras -h` shows the editor's options and how to run a simulation"""
+    assert main(["-h"]) == 0
+    out = capsys.readouterr().out
+    assert "usage: arras" in out and "--run FILE|PROJECT" in out
+
+def test_run_project(tmp_path, monkeypatch, capsys):
+    """`arras --run PROJECT` checks and runs the project's active model from its models/
+    folder; a project that is not ready is refused (2.1)"""
+    from arras.editor.project import Workspace # pylint: disable=import-outside-toplevel
+    import arras.main # pylint: disable=import-outside-toplevel
+    root = tmp_path / "root"
+    project = Workspace(str(root)).create("p1")
+    monkeypatch.chdir(tmp_path)
+    assert main(["--run", "p1", "--root", str(root)]) == 1
+    assert "project 'p1' is not ready to run: it has no model" in capsys.readouterr().err
+    assert main(["--run", "nosuch", "--root", str(root)]) == 1
+    assert "project 'nosuch' not found" in capsys.readouterr().err
+    assert main(["--run", "p1", "--root", str(tmp_path / "none")]) == 1
+    assert "does not exist" in capsys.readouterr().err
+    project.write("models", "case.py", b"# a PYPOWER case\n")
+    project.update(model="case.py")
+    assert main(["--run", "p1", "--root=" + str(root)]) == 1
+    assert "is not a .glm or .json file" in capsys.readouterr().err
+    project.write("models", "m.glm", b'clock { starttime "2020-01-01 00:00:00 UTC"; stoptime "2020-01-01 00:00:00 UTC"; }\n')
+    project.update(model="m.glm")
+    seen = {}
+    class FakeRunner: # pylint: disable=too-few-public-methods
+        def __init__(self, *args, progress=None):
+            seen["args"], seen["cwd"], self.returncode = args, os.getcwd(), 0
+    monkeypatch.setattr(arras.runner, "Runner", FakeRunner)
+    assert main(["--run", "-D", "x=1", "p1", "-o", "out.json", "--root", str(root)]) == 0
+    models = project.resolve("models")
+    assert seen["args"] == ("-D", "x=1", "--check", os.path.join(models, "m.glm"), "-o", str(tmp_path / "out.json"))
+    assert seen["cwd"] == models
+    monkeypatch.chdir(tmp_path)
+    assert main(["--run", "p1", "p2", "--root", str(root)]) == 1
+    assert "runs one project" in capsys.readouterr().err
+    assert arras.main.run_arguments(["a.glm", "-D", "x=1"]) == (["a.glm", "-D", "x=1"], None) # files as they are
 
 def test_cli_errors(monkeypatch, tmp_path, capsys):
-    monkeypatch.setattr(arras.editor.cli, "editors", lambda: {"fake": FakeEditor(), "other": OtherEditor()})
-    model = write(tmp_path / "m.glm", "module fake;\nmodule other;\n")
+    """`arras FILE` is refused: module editors open only in the page (16.1)"""
+    model = write(tmp_path / "m.glm", "module fake;\n")
     assert arras.editor.cli.main([model, "--no-browser"]) == 1
-    assert "more than one editor" in capsys.readouterr().err
-    assert arras.editor.cli.main([write(tmp_path / "t.glm", "module tape;"), "--no-browser"]) == 1
-    assert "it uses tape" in capsys.readouterr().err
-    assert arras.editor.cli.main([model, "--editor", "tape", "--no-browser"]) == 1
-    assert "no editor of module 'tape'" in capsys.readouterr().err
-    assert arras.editor.cli.main(["--editor", "fake", "--no-browser"]) == 1
-    assert "--editor needs FILE" in capsys.readouterr().err
-    assert arras.editor.cli.main([model, "-P", "p", "--no-browser"]) == 1
+    assert "does not open" in capsys.readouterr().err
     assert arras.editor.cli.main(["-P", "missing", "-r", str(tmp_path / "root"), "-p", "1", "--no-browser"]) == 1
     assert "project 'missing' not found" in capsys.readouterr().err
 
@@ -224,50 +261,128 @@ class FakeEntry:
         self.name = name
         self.dist = dist
 
-def test_cli_missing_folder(monkeypatch, tmp_path, capsys):
-    """A file whose folder does not exist is not found (#118)"""
-    monkeypatch.setattr(arras.editor.cli, "editors", lambda: {"fake": FakeEditor()})
-    model = str(tmp_path / "example" / "case9.glm")
-    assert arras.editor.cli.main([model, "--no-browser"]) == 1
-    err = capsys.readouterr().err
-    assert f"'{model}' not found: folder '{tmp_path / 'example'}' does not exist" in err
-
-def test_cli_module_without_editor(monkeypatch, tmp_path, capsys):
+def test_without_editor(monkeypatch):
     """A module whose installed distribution has no editor is named, with the upgrade command (#118)"""
     entries = [FakeEntry("tape", FakeDist()), FakeEntry("fake", None), FakeEntry("other", None)]
     monkeypatch.setattr(arras.editor.cli.importlib.metadata, "entry_points", lambda group: entries)
-    monkeypatch.setattr(arras.editor.cli, "editors", lambda: {"fake": FakeEditor()})
     monkeypatch.delenv("ARRAS_MODULE_REPOSITORY", raising=False)
     upgrade = 'python -m pip install --upgrade --force-reinstall --no-deps "arras-tape @ git+https://github.com/arras-energy/arras-tape"'
-    assert arras.editor.cli.main([write(tmp_path / "t.glm", "module tape;"), "--no-browser"]) == 1
-    err = capsys.readouterr().err
-    assert "(it uses tape); the installed arras-tape 0.0.0 (module tape) provides no editor" in err
-    assert upgrade in err and "or use arras --edit without FILE" in err
-    # a new file: every installed module without an editor
-    assert arras.editor.cli.main([str(tmp_path / "new.txt"), "--no-browser"]) == 1
-    err = capsys.readouterr().err
-    assert "the installed arras-other (module other), arras-tape 0.0.0 (module tape) provide no editor" in err
-    # a module that no installed distribution provides gives no upgrade command
-    assert arras.editor.cli.main([write(tmp_path / "u.glm", "module unknown;"), "--no-browser"]) == 1
-    err = capsys.readouterr().err
-    assert "(it uses unknown); use arras --edit without FILE" in err
+    hint = arras.editor.cli.without_editor(["tape"], {"fake": FakeEditor()})
+    assert "the installed arras-tape 0.0.0 (module tape) provides no editor" in hint and upgrade in hint
+    hint = arras.editor.cli.without_editor(None, {"fake": FakeEditor()})
+    assert "the installed arras-other (module other), arras-tape 0.0.0 (module tape) provide no editor" in hint
+    assert arras.editor.cli.without_editor(["unknown"], {}) is None
     monkeypatch.setenv("ARRAS_MODULE_REPOSITORY", "https://example.org/{name}.git")
     assert arras.editor.cli.without_editor(["tape"], {}).endswith('"arras-tape @ git+https://example.org/tape.git"')
     assert arras.editor.cli.without_editor(["fake"], {"fake": FakeEditor()}) is None
 
-def test_cli_edit_file(monkeypatch, tmp_path, capsys):
-    """`arras --edit FILE` runs the editor's command until it ends"""
-    class Quick(FakeEditor):
-        def command(self, path, host, port, token):
-            return [sys.executable, "-c", f"import sys; print('editing', {path!r}, {port}); sys.exit(0)"]
-    monkeypatch.setattr(arras.editor.cli, "editors", lambda: {"fake": Quick()})
-    model = str(tmp_path / "new.fake") # a new file opens in an editor of its format
-    assert arras.editor.cli.main([model, "--no-browser", "-p", "8123"]) == 0
-    out = capsys.readouterr().out
-    assert "Fake editor: edit new.fake" in out and "token=" in out
+def test_embed_url():
+    """`embed_url()` adds the page origin to `url()` (16.16)"""
+    class Custom(FakeEditor):
+        def url(self, host, port, token):
+            return f"http://{host}:{port}/edit"
+    assert FakeEditor().embed_url("h", 1, "t", "http://h:2") == "http://h:1/?token=t&embed=http%3A%2F%2Fh%3A2"
+    assert Custom().embed_url("h", 1, "t", "o") == "http://h:1/edit?embed=o"
+    assert FakeEditor().to_dict()["embeds"] is False
+
+def test_workspace_rename_copy(tmp_path):
+    ws = Workspace(str(tmp_path))
+    ws.create("a", "first").write("models", "m.glm", b"// m\n")
+    renamed = ws.rename("a", "b")
+    assert renamed.record["name"] == "b" and renamed.record["description"] == "first"
+    copy = ws.copy("b", "c")
+    assert [x["name"] for x in copy.files("models")] == ["m.glm"] and copy.record["name"] == "c"
+    for bad in (("b", "c"), ("missing", "d"), ("b", "../x")):
+        with pytest.raises(ProjectError):
+            ws.rename(*bad)
+    with pytest.raises(ProjectError):
+        ws.copy("b", "c")
+
+def test_module_info_and_globals(tmp_path, fakemod):
+    """`module_info()` lists a module's globals and units; `set_globals()` changes them (16.18)"""
+    path = write(tmp_path / "m.glm", "module fakemod { gain 2; }\n")
+    info = arras.editor.module_info(path, "fakemod")
+    assert [g["name"] for g in info["globals"]] == ["gain", "mode", "status"]
+    assert info["globals"][0]["value"] == "+2 V" and info["globals"][1]["keywords"] == ["A", "B"]
+    assert info["units"] == ["V"] and info["classes"] == ["thing"]
+    assert arras.editor.module_info(None, "fakemod")["globals"][0]["value"] == "+1 V"
+    arras.editor.set_globals(path, "fakemod", {"gain": "3 V", "mode": "B"})
+    values = {g["name"]: g["value"] for g in arras.editor.module_info(path, "fakemod")["globals"]}
+    assert values["gain"] == "+3 V" and values["mode"] == "B"
+    with pytest.raises(EditorError, match="not a global"):
+        arras.editor.set_globals(path, "fakemod", {"nothing": "1"})
+    with pytest.raises(EditorError, match="cannot be changed"):
+        arras.editor.set_globals(path, "fakemod", {"status": "1"})
+    with pytest.raises(EditorError, match="no installed distribution provides module .nomodule."):
+        arras.editor.module_info(path, "nomodule")
+
+def test_module_info_unreadable(tmp_path, fakemod):
+    """A model that arras.model refuses gives the defaults with a warning, for every tab"""
+    path = write(tmp_path / "m.glm", "module fakemod { gain 2; }\nobject nosuchclass { }\n")
+    for module in ("fakemod", "arras"):
+        info = arras.editor.module_info(path, module)
+        assert info["warning"] and "cannot read the model" in info["warning"] and info["globals"]
+    assert arras.editor.module_info(path, "fakemod")["globals"][0]["value"] == "+1 V" # the default
+    assert arras.editor.module_info(write(tmp_path / "ok.glm", "module fakemod;\n"), "fakemod")["warning"] is None
+
+def test_remove_module(tmp_path, fakemod):
+    """`remove_module()` lists, then deletes, the objects that need a module and their dependents (16.17)"""
+    from arras.model import Model # pylint: disable=import-outside-toplevel
+    path = write(tmp_path / "m.glm", """class node { double V; object ref; }
+module fakemod;
+object fakemod.thing { name "p1"; }
+object node { name "n1"; ref "p1"; }
+object node { name "n2"; parent "n1"; }
+object node { name "n3"; }
+""")
+    listed = arras.editor.remove_module(path, "fakemod")
+    assert listed == {"objects": ["p1", "n1", "n2"], "uses": True, "removed": False, "error": None}
+    assert arras.editor.remove_module(path, "fakemod", confirm=True)["removed"]
+    text = open(path, encoding="utf-8").read()
+    assert "module fakemod" not in text and "fakemod::" not in text and '"n3"' in text and '"n1"' not in text
+    model = Model(path)
+    assert list(model.objects) == ["n3"] and "fakemod" not in model.modules
+    assert arras.editor.remove_module(path, "fakemod", confirm=True)["removed"] is False
 
 def test_running_server_none():
     assert arras.editor.cli.running_server("127.0.0.1", arras.editor.servers.free_port()) is None
+
+def test_serve_token(tmp_path, monkeypatch, capsys):
+    """`arras --edit` prints the URL with the session token, keeps the token in its
+    token file while it runs, and a second `arras --edit` opens the page with it (16.23)"""
+    import threading, time, urllib.request # pylint: disable=import-outside-toplevel,multiple-imports
+    monkeypatch.setenv("ARRAS_USERDIR", str(tmp_path / "user"))
+    cli = arras.editor.cli
+    port = arras.editor.servers.free_port()
+    stop = {}
+    import arras.editor.server as server_module # pylint: disable=import-outside-toplevel
+    made = server_module.create_app
+    def create_app(*args, **kwargs):
+        app = made(*args, **kwargs)
+        stop["app"] = app
+        return app
+    monkeypatch.setattr(server_module, "create_app", create_app)
+    thread = threading.Thread(target=cli.serve, args=(str(tmp_path / "root"), "127.0.0.1", port), kwargs={"browser": False}, daemon=True)
+    thread.start()
+    for _ in range(50):
+        if cli.running_server("127.0.0.1", port):
+            break
+        time.sleep(0.1)
+    meta = cli.running_server("127.0.0.1", port)
+    token = meta["token"]
+    assert token and oct(os.stat(cli.token_file(port)).st_mode & 0o777) == "0o600"
+    out = capsys.readouterr().out
+    assert f"?token={token}" in out
+    with pytest.raises(urllib.error.HTTPError) as err: # no token: refused
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/api/meta", timeout=2)
+    assert err.value.code == 403
+    assert cli.serve(str(tmp_path / "root"), "127.0.0.1", port, browser=False) == 0 # reuses it
+    assert f"?token={token}" in capsys.readouterr().out
+    os.remove(cli.token_file(port)) # a server whose token is unknown is reported
+    with pytest.raises(OSError, match="session token is unknown"):
+        cli.running_server("127.0.0.1", port)
+    stop["app"].config["SHUTDOWN"]()
+    thread.join(5)
 
 SOURCE = """class node { double V; }
 class meter { object node; double P; }

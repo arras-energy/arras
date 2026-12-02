@@ -1,5 +1,5 @@
 # pylint: disable=line-too-long
-"""Command line of the Arras Energy model editor (`arras --edit`)
+"""Command line of the Arras Energy model editor (`arras`, `arras --edit`)
 
 See `arras.editor` for the syntax. `arras.main.main()` calls `main()` with
 the arguments that follow `--edit`.
@@ -7,33 +7,35 @@ the arguments that follow `--edit`.
 Examples
 --------
 
-    arras --edit
-    arras --edit -P ieee13
-    arras --edit --root ~/studies -p 8070 --no-browser
-    arras --edit case14.glm
-    arras --edit case14.py --editor pypower
+    arras
+    arras -P ieee13
+    arras --root ~/studies -p 8070 --no-browser
 
-Without `FILE`, `arras --edit` prints the page URL and opens it in a
-browser; if an Arras Energy server is already running on the port, it
-opens the page there instead of starting another server. With `FILE`, it
-starts the module editor of the file and waits until it stops (Ctrl-C).
+`arras` opens the page unless `--run` is given (`arras.main`); `--edit` is
+accepted and ignored.
+
+`arras --edit` prints the page URL, with the server's session token
+(`?token=...`, which every request must carry; `arras.editor.server`), and
+opens it in a browser; if an Arras Energy server is already running on the
+port, it opens the page there, with that server's token (`token_file()`),
+instead of starting another server. Module editors open only in the page
+(decision 16.1): `arras --edit FILE` is refused with a message saying so.
 """
 
 import os
 import sys
 import json
-import signal
 import secrets
 import argparse
 import logging
 import threading
-import subprocess
 import webbrowser
 import urllib.parse
+import urllib.error
 import urllib.request
 import importlib.metadata
 
-from arras.editor import Editor, EditorError, editors, editors_for, model_modules
+from arras.editor import Editor
 
 _logger = logging.getLogger(__file__)
 
@@ -43,22 +45,57 @@ DEFAULT_ROOT = os.environ.get("ARRAS_PROJECTS", "~/arras-projects")
 DEFAULT_PORT = 8070
 """Default port of the Arras Energy page server"""
 
-DEFAULT_EDITOR_PORT = 8050
-"""Default port of a module editor started with `arras --edit FILE`"""
-
 def _local_url(host:str, port:int) -> str:
     return f"http://{'localhost' if host in ('127.0.0.1', '0.0.0.0') else host}:{port}/"
 
+def token_file(port:int) -> str:
+    """File where the Arras Energy server on `port` keeps its session token
+    while it runs (`~/.arras/var/editor-PORT.json`, readable only by the
+    user), so that `arras --edit` can open the page of a running server"""
+    from arras.folders import userdir # pylint: disable=import-outside-toplevel
+    return userdir("var", f"editor-{port}.json")
+
+def _write_token(port:int, token:str, root:str) -> str:
+    path = token_file(port)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if os.path.exists(path):
+        os.remove(path)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump({"token": token, "pid": os.getpid(), "root": root}, fh)
+    return path
+
+def _read_token(port:int) -> str|None:
+    try:
+        with open(token_file(port), encoding="utf-8") as fh:
+            return str(json.load(fh)["token"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
 def running_server(host:str, port:int) -> dict|None:
-    """Return `GET /api/meta` of an Arras Energy server on `host`:`port`, or
-    `None` if nothing answers there as one"""
-    url = _local_url(host, port) + "api/meta"
+    """Return `GET /api/meta` of an Arras Energy server on `host`:`port`, with
+    `token` added (its session token, from `token_file()`), or `None` if
+    nothing answers there as one
+
+    Exceptions
+    ----------
+    - `OSError`: an Arras Energy server runs there, but its token is unknown
+    """
+    token = _read_token(port)
+    url = _local_url(host, port) + "api/meta" + (f"?token={urllib.parse.quote(token)}" if token else "")
     try:
         with urllib.request.urlopen(url, timeout=1) as res:
             meta = json.load(res)
+    except urllib.error.HTTPError as err:
+        if err.code == 403 and b"session token" in err.read():
+            raise OSError(f"an Arras Energy server runs on port {port}, but its session token is unknown "
+                f"({token_file(port)}); stop it or use another port (-p)") from err
+        return None
     except (OSError, ValueError):
         return None
-    return meta if isinstance(meta, dict) and meta.get("application") == "arras" and "root" in meta else None
+    if not (isinstance(meta, dict) and meta.get("application") == "arras" and "root" in meta):
+        return None
+    return meta | {"token": token}
 
 def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|None=None,
         browser:bool=True) -> int:
@@ -86,17 +123,19 @@ def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|Non
     page = f"#{urllib.parse.quote(project)}" if project else ""
     meta = running_server(host, port)
     if meta:
+        url = f"{base}?token={urllib.parse.quote(meta['token'])}{page}"
         if project:
             try:
-                with urllib.request.urlopen(base+"api/projects/"+urllib.parse.quote(project), timeout=5):
+                with urllib.request.urlopen(base+"api/projects/"+urllib.parse.quote(project)
+                        +f"?token={urllib.parse.quote(meta['token'])}", timeout=5):
                     pass
             except OSError as err:
                 raise ValueError(f"project '{project}' not found in {meta['root']}") from err
         print(f"arras: using the Arras Energy server already running at {base}")
         print(f"    Projects... {meta['root']}")
-        print(f"    URL........ {base+page}")
+        print(f"    URL........ {url}")
         if browser:
-            webbrowser.open(base+page)
+            webbrowser.open(url)
         return 0
 
     from werkzeug.serving import make_server
@@ -108,17 +147,20 @@ def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|Non
     server = None
     local = host in ("127.0.0.1", "localhost", "::1")
     servers = EditorServers("127.0.0.1" if local else host)
-    app = create_app(root, allow_remote=not local, shutdown=lambda: server.shutdown(), servers=servers)
+    token = secrets.token_urlsafe(16)
+    url = f"{base}?token={token}{page}"
+    app = create_app(root, allow_remote=not local, shutdown=lambda: server.shutdown(), servers=servers, token=token)
     server = make_server(host, port, app, threaded=True)
+    tokens = _write_token(port, token, app.config["WORKSPACE"].root)
     print("")
     print("Arras Energy: create and edit models in your browser")
     print("")
     print(f"    Projects... {app.config['WORKSPACE'].root}")
-    print(f"    URL........ {base+page}")
+    print(f"    URL........ {url}")
     print("")
     print("    Ctrl-C to stop server")
     if browser:
-        threading.Timer(1.0, lambda: webbrowser.open(base+page)).start()
+        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -126,6 +168,8 @@ def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|Non
     finally:
         servers.stop_all()
         server.server_close()
+        if _read_token(port) == token:
+            os.remove(tokens)
     print("")
     print("Arras Energy: thanks for using Arras Energy!")
     print("")
@@ -133,6 +177,7 @@ def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|Non
 
 def without_editor(modules:list[str]|None, available:dict[str, Editor]) -> str|None:
     """How to get an editor for modules whose installed distribution has none
+    (shown in the page's module list)
 
     Arguments
     ---------
@@ -167,86 +212,13 @@ def without_editor(modules:list[str]|None, available:dict[str, Editor]) -> str|N
     return (f"the installed {listed} provide{'s' if len(found) == 1 else ''} no editor; "
         f"a newer version may: python -m pip install --upgrade --force-reinstall --no-deps {command}")
 
-def edit_file(path:str, module:str|None=None, host:str="127.0.0.1", port:int=DEFAULT_EDITOR_PORT,
-        browser:bool=True) -> int:
-    """Run the module editor of model file `path` until it stops
-
-    Arguments
-    ---------
-    - `path`: model file (a missing file is created by the editor when it saves)
-    - `module`: module whose editor opens the file (needed when more than one can)
-    - `host`, `port`: interface and port of the editor server
-    - `browser`: open the editor page in a web browser
-
-    Returns
-    -------
-    - `int`: the editor's exit code (0 when stopped with Ctrl-C)
-
-    Exceptions
-    ----------
-    - `EditorError`: the file and its folder do not exist; or no editor, or
-      more than one and no `module`, opens the file (when the file's
-      modules, or for a new file any installed module, come from a
-      distribution without an editor, the message names it and gives the
-      command that upgrades it, `without_editor()`)
-    """
-    # pylint: disable=too-many-locals
-    path = os.path.abspath(path)
-    folder = os.path.dirname(path)
-    if not os.path.exists(path) and not os.path.isdir(folder):
-        raise EditorError(f"'{path}' not found: folder '{folder}' does not exist")
-    available = editors()
-    if os.path.exists(path):
-        choices = {x.module: x for x in editors_for(path, available=available)}
-    else: # a new file: any editor that opens its format
-        ext = os.path.splitext(path)[1][1:].lower()
-        choices = {name: x for name, x in available.items() if ext in x.formats}
-    if module:
-        if module not in choices:
-            raise EditorError(f"no editor of module '{module}' opens '{path}'"
-                + (f" (editors: {', '.join(choices)})" if choices else ""))
-        editor = choices[module]
-    elif len(choices) == 1:
-        editor = next(iter(choices.values()))
-    elif choices:
-        raise EditorError(f"more than one editor opens '{path}': use --editor with one of {', '.join(choices)}")
-    else:
-        used = model_modules(path) if os.path.exists(path) else []
-        hint = without_editor(used if os.path.exists(path) else None, available)
-        raise EditorError(f"no installed module editor opens '{path}'"
-            + (f" (it uses {', '.join(used)})" if used else "")
-            + (f"; {hint}; or" if hint else ";") + " use arras --edit without FILE to edit it as text")
-    token = secrets.token_urlsafe(16)
-    cmd = [str(x) for x in editor.command(path, host, port, token)]
-    url = editor.url("localhost" if host in ("127.0.0.1", "0.0.0.0") else host, port, token)
-    print("")
-    print(f"{editor.title}: edit {os.path.basename(path)} in your browser")
-    print("")
-    print(f"    File... {path}")
-    print(f"    URL.... {url}")
-    print("")
-    print("    Ctrl-C to stop the editor")
-    _logger.info("starting %s", " ".join(cmd))
-    with subprocess.Popen(cmd, cwd=os.path.dirname(path)) as proc:
-        if browser:
-            threading.Timer(2.0, lambda: proc.poll() is None and webbrowser.open(url)).start()
-        try:
-            return proc.wait()
-        except KeyboardInterrupt:
-            proc.send_signal(signal.SIGTERM)
-            try:
-                proc.wait(5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-            return 0
-
 def main(argv:list[str]|None=None) -> int:
-    """Command line entry point of `arras --edit`
+    """Command line entry point of `arras` without `--run` (and of `arras --edit`)
 
     Arguments
     ---------
-    - `argv`: the arguments that follow `--edit` (default `sys.argv[1:]`
-      without `--edit`)
+    - `argv`: the arguments of `arras` other than `--edit` (default
+      `sys.argv[1:]` without `--edit`)
 
     Returns
     -------
@@ -254,17 +226,18 @@ def main(argv:list[str]|None=None) -> int:
     """
     if argv is None:
         argv = [x for x in sys.argv[1:] if x != "--edit"]
-    parser = argparse.ArgumentParser(prog="arras --edit",
-        description="Arras Energy projects and model editors in your browser",
-        epilog="See https://arras-energy.github.io/arras/arras/editor.html for full documentation.")
-    parser.add_argument("file", nargs="?", help="model file to open in its module editor")
+    parser = argparse.ArgumentParser(prog="arras",
+        description="Arras Energy projects and model editors in your browser (the default; --edit is optional)",
+        epilog="To run a simulation instead: arras --run FILE|PROJECT [OPTIONS] (see "
+            "https://arras-energy.github.io/arras/arras.html). See "
+            "https://arras-energy.github.io/arras/arras/editor.html for full documentation.")
+    parser.add_argument("file", nargs="?", help=argparse.SUPPRESS) # removed (16.1): refused with a message
     parser.add_argument("-P", "--project", help="project to open")
     parser.add_argument("-r", "--root", default=DEFAULT_ROOT,
         help=f"projects folder (default {DEFAULT_ROOT}; set ARRAS_PROJECTS to change)")
     parser.add_argument("-p", "--port", type=int,
-        help=f"server port (default {DEFAULT_PORT}; with FILE, the editor's, default {DEFAULT_EDITOR_PORT})")
+        help=f"server port (default {DEFAULT_PORT})")
     parser.add_argument("--host", default="127.0.0.1", help="interface to listen on (default 127.0.0.1)")
-    parser.add_argument("--editor", help="with FILE, the module whose editor opens it")
     parser.add_argument("--no-browser", action="store_true", help="do not open a browser")
     parser.add_argument("--debug", action="store_true", help="debug messages and tracebacks")
     args = parser.parse_args(argv)
@@ -273,15 +246,12 @@ def main(argv:list[str]|None=None) -> int:
     logging.getLogger("werkzeug").setLevel(logging.INFO if args.debug else logging.WARNING)
     try:
         if args.file:
-            if args.project:
-                raise ValueError("FILE and --project cannot be used together")
-            return edit_file(args.file, args.editor, args.host,
-                args.port or DEFAULT_EDITOR_PORT, not args.no_browser)
-        if args.editor:
-            raise ValueError("--editor needs FILE")
+            raise ValueError(f"arras does not open '{args.file}' on its own: to run it, use arras --run "
+                f"{args.file}; module editors open only in the Arras Energy page (arras), where the file "
+                "can be added to a project")
         return serve(args.root, args.host, args.port or DEFAULT_PORT, args.project, not args.no_browser)
     except Exception as err: # pylint: disable=broad-exception-caught
         if args.debug:
             raise
-        print(f"ERROR [arras --edit]: {err}", file=sys.stderr)
+        print(f"ERROR [arras]: {err}", file=sys.stderr)
         return 1
