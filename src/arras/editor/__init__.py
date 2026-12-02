@@ -38,10 +38,11 @@ Options
 Page layout
 -----------
 
-The page follows `UIDESIGN.md` (decisions 16.14 to 16.21):
+The page follows `UIDESIGN.md` (decisions 16.14 to 16.22):
 
   - The top bar holds, from the left: the Arras Energy brand, the project
-    name (typing a new name renames the project), the projects folder
+    name (typing a new name renames the project) with a red dot after it
+    while a module editor has unsaved changes, the projects folder
     dropdown (the folders used recently and a folder chooser), *Undo* and
     *Redo* (sent to the active module editor), the active module dropdown
     (the project's modules, and *Install module…* at its bottom), the
@@ -60,9 +61,17 @@ The page follows `UIDESIGN.md` (decisions 16.14 to 16.21):
   - *Results* and *Issues* show what the active module editor sends after
     it loads, saves, or solves the model; *Agent* shows the module
     editor's agent page, when it has one; *Settings* shows the module
-    editor's own settings above the standard ones: the module's globals
-    in the active model, the display precision of every unit that the
-    module's classes use, data import, and agents.
+    editor's own settings above the standard ones: the globals in the
+    active model, one tab for `arras` (the globals of no module, e.g.
+    `starttime` and `stoptime`) and one for each module of the project,
+    the display precision of every unit that the module's classes use,
+    data import, and agents.
+
+  - *Exit* asks "Exit without saving changes?" when a module editor has
+    unsaved changes; closing the window then makes the browser ask to
+    leave, and leaving stops the server (`POST /api/exit/beacon`).
+    Without unsaved changes, *Exit* stops at once and closing the window
+    leaves the server running.
 
 Description
 -----------
@@ -589,7 +598,8 @@ def module_info(path:str|None, module:str) -> dict[str, Any]:
     Arguments
     ---------
     - `path`: `.glm` or `.json` model file, or `None`
-    - `module`: module name
+    - `module`: module name, or `arras` for the globals that belong to no
+      module (`clock`, `starttime`, `stoptime`, ...), which every model has
 
     Returns
     -------
@@ -618,7 +628,7 @@ def set_globals(path:str, module:str, values:dict[str, Any]) -> None:
     Arguments
     ---------
     - `path`: `.glm` or `.json` model file
-    - `module`: module name
+    - `module`: module name, or `arras` for the globals that belong to no module
     - `values`: global names (without the prefix) and values
 
     Exceptions

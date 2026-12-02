@@ -163,6 +163,34 @@ def test_exit(app, post):
     time.sleep(0.4)
     assert app.config["STOPPED"] == [True]
 
+def test_exit_beacon(app, client):
+    """Closing the window with unsaved changes stops the server after a grace period,
+    unless the page comes back (a reload); the beacon needs the page's token"""
+    import time # pylint: disable=import-outside-toplevel
+    token = client.get("/api/meta").get_json()["exit_token"]
+    assert client.post("/api/exit/beacon", json={"token": "wrong"}).status_code == 403
+    assert client.post("/api/exit/beacon", data="token=" + token).status_code == 403 # not JSON
+    app.config["EXIT_GRACE"] = 0.3
+    assert client.post("/api/exit/beacon", json={"token": token}).get_json() == {"exit": True}
+    client.get("/api/meta") # a reload cancels it
+    time.sleep(0.5)
+    assert app.config["STOPPED"] == []
+    client.post("/api/exit/beacon", json={"token": token})
+    time.sleep(0.5)
+    assert app.config["STOPPED"] == [True]
+
+def test_core_globals(client, post):
+    """The Settings tab's arras globals (no module) are read and changed in the active model"""
+    post("/api/projects/new", {"name": "s1"})
+    post("/api/projects/s1/models/new", {"file": "a.glm"})
+    data = client.get("/api/projects/s1/globals?module=arras").get_json()
+    names = [g["name"] for g in data["globals"]]
+    assert "starttime" in names and not any("::" in x for x in names) and data["units"] == []
+    status, data = post("/api/projects/s1/globals", {"module": "arras", "values": {"stoptime": "2020-01-02 00:00:00 UTC"}})
+    assert status == 200 and next(g["value"] for g in data["globals"] if g["name"] == "stoptime") == "2020-01-02 00:00:00 UTC"
+    assert "2020-01-02 00:00:00 UTC" in client.get("/api/projects/s1/file/models/a.glm").data.decode()
+    assert post("/api/projects/s1/globals", {"module": "arras", "values": {"x::y": "1"}})[0] == 400
+
 def test_check_module_runs(tmp_path):
     """`arras.editor._check` prints the check of a model as JSON"""
     import json, subprocess # pylint: disable=import-outside-toplevel,multiple-imports

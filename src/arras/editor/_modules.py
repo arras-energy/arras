@@ -6,17 +6,21 @@ model's classes and modules stay out of the page server's process (as
 `arras.editor._save` does, decision 16.13). Reads one JSON object on stdin
 with `action` (`info`, `globals`, or `remove`), `path`, and `module`, and
 prints one JSON object (with `error` set when the model cannot be read,
-changed, or written).
+changed, or written). The module name `arras` (`CORE`) means the globals
+that are not a module's (`clock`, `starttime`, ...), which every model has.
 """
 
 import sys
 import json
 
+CORE = "arras"
+"""@private Module name of the globals that belong to no module"""
+
 def _model(path:str|None, module:str):
     # pylint: disable=import-outside-toplevel
     from arras.model import Model
     model = Model(path) if path else Model()
-    if module not in model.modules:
+    if module != CORE and module not in model.modules:
         model.load_module(module)
     return model
 
@@ -29,16 +33,18 @@ def info(path:str|None, module:str) -> dict:
         model = _model(path, module)
     except (ArrasException, OSError) as err:
         return {"error": f"cannot read module '{module}'" + (f" in '{path}'" if path else "") + f": {err}"}
-    prefix = f"{module}::"
+    prefix = "" if module == CORE else f"{module}::"
     found = []
     for name in model.globals:
         var = model.globals.find(name)
-        if not name.startswith(prefix) or var is None or var.name != name:
+        if var is None or var.name != name or ("::" in name if module == CORE else not name.startswith(prefix)):
             continue
         value = model.globals.get(name)
         found.append({"name": name[len(prefix):], "type": var.ptype, "unit": var.unit,
             "value": value[1:-1] if value and value.startswith('"') and value.endswith('"') else value,
             "keywords": list(var.keywords), "description": var.description or "", "access": var.access})
+    if module == CORE:
+        return {"globals": found, "units": [], "classes": [], "error": None}
     mod = Module.find(module)
     classes = list(mod.classes) if mod else [x for x in model.classes.values() if x.module == module]
     if not classes and not found:
@@ -55,15 +61,16 @@ def set_globals(path:str, module:str, values:dict) -> dict:
     except (ArrasException, OSError) as err:
         return {"error": f"cannot read '{path}': {err}"}
     for name, value in values.items():
-        var = model.globals.find(f"{module}::{name}")
-        if var is None:
-            return {"error": f"'{name}' is not a global of module '{module}'"}
+        full = name if module == CORE else f"{module}::{name}"
+        var = model.globals.find(full) if "::" not in name else None
+        if var is None or var.name != full:
+            return {"error": f"'{name}' is not a global of " + ("arras" if module == CORE else f"module '{module}'")}
         if var.access not in ("PUBLIC", "REFERENCE"):
-            return {"error": f"global '{module}::{name}' cannot be changed ({var.access.lower()})"}
+            return {"error": f"global '{full}' cannot be changed ({var.access.lower()})"}
         try:
-            model.globals.set(f"{module}::{name}", value)
+            model.globals.set(full, value)
         except (ArrasException, ValueError, TypeError) as err:
-            return {"error": f"'{module}::{name}' cannot be set to '{value}': {err}"}
+            return {"error": f"'{full}' cannot be set to '{value}': {err}"}
     try:
         model.write(path)
     except (ArrasException, OSError) as err:

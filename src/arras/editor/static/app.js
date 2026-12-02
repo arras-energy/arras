@@ -28,9 +28,11 @@ const S = {
   tab: "project",      // tab shown: project, a module tab id, results, issues, agent, settings
   frames: new Map(),   // key project|file|module -> frame (openFrame)
   active: null,        // key of the active module editor's frame
-  info: {},            // module -> module_info() of the active model (Settings globals)
+  info: {},            // module (or "arras") -> module_info() of the active model (Settings globals)
   infoError: {},       // module -> error reading it
-  globalsEdit: {},     // global name -> value typed and not applied
+  globalsEdit: {},     // module -> {global name -> value typed and not applied}
+  globalsTab: null,    // module whose globals the Settings tab shows ("arras": the globals of no module)
+  globalsFilter: "",   // text filtering the globals shown
   browse: null,        // projects folder chooser: {path, parent, folders, projects}
   settings: loadSettings(),
   resSort: {},         // Results table title -> {col, dir}
@@ -250,7 +252,7 @@ async function openProject(name) {
     return;
   }
   store(PROJECT_KEY, name);
-  S.info = {}; S.infoError = {}; S.globalsEdit = {};
+  S.info = {}; S.infoError = {}; S.globalsEdit = {}; S.globalsTab = null; S.globalsFilter = "";
   render();
   await activateModule(S.project.module, { quiet: true });
 }
@@ -600,6 +602,7 @@ function renderChrome() {
   const name = $("#project-name");
   name.disabled = !p;
   if (document.activeElement !== name) name.value = p ? p.name : "";
+  name.style.width = `${Math.max(4, Math.min(40, (name.value || name.placeholder).length)) + 1.5}ch`;  // the red unsaved dot sits right after the name
   $("#dirty").hidden = !dirtyFrames().length;
   const root = S.meta ? S.meta.root : "";
   $("#root-btn .path-text").textContent = "‎" + root + "‎";
@@ -962,13 +965,15 @@ function agentPage() {
 
 // ---- Settings (module settings above the standard ones) ---------------------------------
 
-async function loadInfo() {
+// The globals of `module` (default: the active module, for its units) in the active model
+async function loadInfo(module) {
   const p = S.project;
-  if (!p || !p.module || S.info[p.module] || S.infoError[p.module]) return;
+  module = module || (p && p.module);
+  if (!p || !module || S.info[module] || S.infoError[module]) return;
   try {
-    S.info[p.module] = await api(projectApi(`/globals?module=${enc(p.module)}`));
+    S.info[module] = await api(projectApi(`/globals?module=${enc(module)}`));
   } catch (err) {
-    S.infoError[p.module] = err.message;
+    S.infoError[module] = err.message;
   }
   if (S.tab === "settings") renderPage();
 }
@@ -978,9 +983,12 @@ function saveSettings() {
   for (const f of S.frames.values()) if (f.ready) post(f, settingsMessage());
 }
 
-function globalInput(g) {
-  const value = g.name in S.globalsEdit ? S.globalsEdit[g.name] : g.value ?? "";
-  const set = (v) => { if (v === (g.value ?? "")) delete S.globalsEdit[g.name]; else S.globalsEdit[g.name] = v; renderPage(); };
+const CORE = "arras";  // the globals that belong to no module, which every project has
+
+function globalInput(module, g) {
+  const edits = S.globalsEdit[module] || (S.globalsEdit[module] = {});
+  const value = g.name in edits ? edits[g.name] : g.value ?? "";
+  const set = (v) => { if (v === (g.value ?? "")) delete edits[g.name]; else edits[g.name] = v; renderPage(); };
   const readonly = !["PUBLIC", "REFERENCE"].includes(g.access);
   if (g.type === "enumeration" && g.keywords.length) {
     return h("select", { disabled: readonly, onchange: (e) => set(e.target.value) }, g.keywords.map(k => h("option", { value: k, selected: k === value }, k)));
@@ -989,41 +997,62 @@ function globalInput(g) {
     return h("select", { disabled: readonly, onchange: (e) => set(e.target.value) }, ["TRUE", "FALSE"].map(k => h("option", { value: k, selected: k === String(value).toUpperCase() }, k)));
   }
   const shown = g.unit && typeof value === "string" ? value.replace(new RegExp(`\\s*${g.unit.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`), "").replace(/^\+/, "") : value;
-  return h("input", { value: shown, disabled: readonly, size: g.type.startsWith("char") ? 30 : 12, spellcheck: "false",
+  return h("input", { value: shown, disabled: readonly, size: g.type.startsWith("char") || g.type === "timestamp" ? 30 : 12, spellcheck: "false",
     onchange: (e) => set(e.target.value.trim() === "" ? "" : (g.unit && g.type === "double" ? `${e.target.value.trim()} ${g.unit}` : e.target.value.trim())) });
 }
 
-async function applyGlobals() {
-  const p = S.project, values = { ...S.globalsEdit };
+async function applyGlobals(module) {
+  const p = S.project, values = { ...(S.globalsEdit[module] || {}) };
   if (!Object.keys(values).length) return;
   if (dirtyFrames().length && !(await saveAll())) return;
   try {
-    S.info[p.module] = await api(projectApi("/globals"), { module: p.module, values });
-    S.globalsEdit = {};
-    toast(`Changed ${Object.keys(values).join(", ")} in models/${p.model || ""}`);
+    S.info[module] = await api(projectApi("/globals"), { module, values });
+    S.globalsEdit[module] = {};
+    S.info = { [module]: S.info[module] };  // the other tabs read the rewritten model again
+    S.infoError = {};
+    toast(`Changed ${Object.keys(values).join(", ")} in models/${S.project.model || ""}`);
     await reloadEditors();
   } catch (err) {
     toast(err.message, true);
   }
 }
 
+// Globals by module, one tab each: arras (the globals of no module) and the project's modules
 function globalsGroup() {
   const p = S.project;
-  if (!p || !p.module) return [h("h2", {}, "Globals"), h("div", { class: "hint" }, "No active module.")];
-  const info = S.info[p.module];
-  if (S.infoError[p.module]) return [h("h2", {}, `Module ${p.module} globals`), h("div", { class: "err" }, S.infoError[p.module])];
-  if (!info) return [h("h2", {}, `Module ${p.module} globals`), h("div", { class: "hint" }, "Reading the model…")];
-  const changed = Object.keys(S.globalsEdit).length;
-  return [h("h2", {}, `Module ${p.module} globals`),
+  if (!p) return [h("h2", {}, "Globals"), h("div", { class: "hint" }, "No project.")];
+  const modules = [CORE, ...p.modules.filter(m => m.installed).map(m => m.name)];
+  if (!modules.includes(S.globalsTab)) S.globalsTab = p.module && modules.includes(p.module) ? p.module : CORE;
+  const module = S.globalsTab;
+  loadInfo(module);
+  const edits = S.globalsEdit[module] || {};
+  const tabs = h("div", { class: "tabs globals-tabs", role: "tablist" }, modules.map(m => {
+    const n = Object.keys(S.globalsEdit[m] || {}).length;
+    return h("button", { role: "tab", "aria-selected": String(m === module), class: m === module ? "active" : null,
+      title: m === CORE ? "The globals of arras that belong to no module (clock, start and stop times, ...), in every project" : `The globals of module ${m}`,
+      onclick: () => { S.globalsTab = m; renderPage(); } }, m, n ? h("span", { class: "count changed-count" }, n) : null);
+  }));
+  const head = [h("h2", {}, "Globals"), tabs];
+  const info = S.info[module];
+  if (S.infoError[module]) return [...head, h("div", { class: "err" }, S.infoError[module])];
+  if (!info) return [...head, h("div", { class: "hint" }, "Reading the model…")];
+  const changed = Object.keys(edits).length;
+  const q = S.globalsFilter.toLowerCase();
+  const shown = info.globals.filter(g => !q || g.name.toLowerCase().includes(q) || (g.description || "").toLowerCase().includes(q));
+  const filter = h("input", { type: "search", class: "globals-filter", placeholder: `Filter ${info.globals.length} globals`, value: S.globalsFilter,
+    "aria-label": "Filter the globals", oninput: (e) => { S.globalsFilter = e.target.value; renderPage(); const el = $(".globals-filter"); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } } });
+  return [...head,
     h("div", { class: "hint" }, p.model ? `Values in models/${p.model}. Applying rewrites the model file with arras.model (comments and macros are not kept) and restarts the module editors.` : "Default values: the project has no model yet."),
+    filter,
     h("table", { class: "globals" },
       h("thead", {}, h("tr", {}, h("th", {}, "Global"), h("th", {}, "Value"), h("th", {}, "Unit"), h("th", {}, "Description"))),
-      h("tbody", {}, info.globals.map(g => h("tr", { class: g.name in S.globalsEdit ? "changed" : null },
-        h("td", { class: "fname", title: `${p.module}::${g.name} (${g.type}, ${g.access.toLowerCase()})` }, g.name),
-        h("td", {}, globalInput(g)), h("td", { class: "muted" }, g.unit || ""), h("td", { class: "muted" }, g.description))))),
+      h("tbody", {}, shown.map(g => h("tr", { class: g.name in edits ? "changed" : null },
+        h("td", { class: "fname", title: `${module === CORE ? "" : `${module}::`}${g.name} (${g.type}, ${g.access.toLowerCase()})` }, g.name),
+        h("td", {}, globalInput(module, g)), h("td", { class: "muted" }, g.unit || ""), h("td", { class: "muted" }, g.description))))),
+    shown.length ? null : h("div", { class: "hint" }, "No global matches the filter."),
     h("div", { class: "row-buttons" },
-      h("button", { class: "primary", disabled: !changed, onclick: applyGlobals }, changed ? `Apply ${changed} change${changed > 1 ? "s" : ""}` : "Apply"),
-      h("button", { disabled: !changed, onclick: () => { S.globalsEdit = {}; renderPage(); } }, "Revert"))];
+      h("button", { class: "primary", disabled: !changed, onclick: () => applyGlobals(module) }, changed ? `Apply ${changed} change${changed > 1 ? "s" : ""}` : "Apply"),
+      h("button", { disabled: !changed, onclick: () => { S.globalsEdit[module] = {}; renderPage(); } }, "Revert"))];
 }
 
 function precisionGroup() {
@@ -1083,21 +1112,35 @@ function settingsPage() {
 
 // ---- exit ------------------------------------------------------------------------
 
+// Exit: stop the server and every module editor it started, after asking when
+// a module editor has unsaved changes
 function exitServer() {
+  const stop = async () => {
+    S.exited = true;
+    await api("/api/exit", {});
+    closeFrames();
+    $("#tabs").replaceChildren();
+    $("#main").className = "";
+    $("#page").hidden = false;
+    $("#page").replaceChildren(h("div", { class: "card" }, h("h1", {}, "Arras Energy stopped"),
+      h("p", { class: "muted" }, "Run arras --edit to start it again.")));
+  };
   const dirty = [...S.frames.values()].filter(f => f.state && f.state.dirty);
-  dialog("Stop Arras Energy?", [h("p", {}, "This stops the Arras Energy server and every module editor it started." +
-    (dirty.length ? ` Unsaved edits in ${dirty.map(f => `${f.title} (${f.file})`).join(", ")} are lost.` : ""))],
-    "Stop", async () => {
-      S.exited = true;
-      await api("/api/exit", {});
-      closeFrames();
-      $("#tabs").replaceChildren();
-      $("#main").className = "";
-      $("#page").hidden = false;
-      $("#page").replaceChildren(h("div", { class: "card" }, h("h1", {}, "Arras Energy stopped"),
-        h("p", { class: "muted" }, "Run arras --edit to start it again.")));
-    }, true);
+  if (!dirty.length) return guarded(stop);
+  const dlg = $("#dialog"), form = $("#dialog-form");
+  form.replaceChildren(h("h2", {}, "Exit without saving changes?"),
+    h("p", {}, `${dirty.map(f => `${f.title} (${f.file})`).join(", ")} ${dirty.length > 1 ? "have" : "has"} unsaved changes, which are lost.`),
+    h("div", { class: "buttons" },
+      h("button", { type: "button", class: "primary", onclick: () => dlg.close() }, "No"),
+      h("button", { type: "button", class: "primary danger-fill", onclick: () => { dlg.close(); guarded(stop); } }, "Yes")));
+  form.onsubmit = (e) => e.preventDefault();
+  dlg.showModal();
 }
+
+// Closing the window: with unsaved changes the browser asks to leave (its own
+// words: browsers do not show a page's text); when the user leaves, the
+// server stops (POST /api/exit/beacon, which waits briefly, so a reload keeps it)
+function unsaved() { return !S.exited && [...S.frames.values()].some(f => f.state && f.state.dirty); }
 
 // ---- start -----------------------------------------------------------------------
 
@@ -1126,7 +1169,12 @@ async function start() {
     const inField = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName);
     if (mod && e.key.toLowerCase() === "z" && !inField && activeFrame()) { e.preventDefault(); post(activeFrame(), { type: e.shiftKey ? "redo" : "undo" }); }
   });
-  window.addEventListener("beforeunload", (e) => { if (!S.exited && [...S.frames.values()].some(f => f.state && f.state.dirty)) { e.preventDefault(); e.returnValue = ""; } });
+  window.addEventListener("beforeunload", (e) => { if (unsaved()) { e.preventDefault(); e.returnValue = ""; } });
+  window.addEventListener("pagehide", () => {  // reached only after the user chose to leave
+    if (unsaved() && S.meta && S.meta.exit_token) {
+      navigator.sendBeacon("/api/exit/beacon", new Blob([JSON.stringify({ token: S.meta.exit_token })], { type: "application/json" }));
+    }
+  });
   try {
     await loadMeta();
     await loadProjects();

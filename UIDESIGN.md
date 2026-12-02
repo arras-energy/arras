@@ -24,4 +24,8 @@ The UI is based on the `eudoxys/ppedit` package with the following changes:
 
 10. Removing a module deletes the objects that need it, and those that depend on them, from every model in the project's `models/` folder.
 
-The implementation is described in `DESIGN.md` decisions 16.14 to 16.21, and the page protocol between the Arras Energy page and the module editors in the `arras.editor` documentation.
+11. When `Exit` is clicked or the browser window is closed and there are unsaved changes, ask to confirm "Exit without saving changes" and stop the server if the answer is yes. A red dot next to the project name shows that there are unsaved changes.
+
+12. The `Settings` page shows the global variables by module, one tab each, with an `arras` tab for the globals that every project has.
+
+The implementation is described in `DESIGN.md` decisions 16.14 to 16.22, and the page protocol between the Arras Energy page and the module editors in the `arras.editor` documentation.

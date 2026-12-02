@@ -15,7 +15,8 @@ All `POST` requests must carry the header `X-Arras: 1` and a JSON body
 `{"error": message}` with status 400 (or 403/404).
 
   - `GET /api/meta`: `application` (`arras`), `version`, `protocol` (the
-    page protocol, `arras.editor.PROTOCOL`), `root`, `home`, `tools`
+    page protocol, `arras.editor.PROTOCOL`), `exit_token` (for
+    `/api/exit/beacon`), `root`, `home`, `tools`
     (`arras.editor.servers.TOOLS`), `folders` (`arras.editor.project.FOLDERS`),
     `model_formats`, `text_formats`, `editors` (`Editor.to_dict()` of each
     installed module editor), `installs` (whether module installs are on)
@@ -48,7 +49,7 @@ All `POST` requests must carry the header `X-Arras: 1` and a JSON body
     module and `confirm` is not set; otherwise project, after deleting them
     (`arras.editor.remove_module()`) and stopping the project's editors
   - `GET /api/projects/<name>/globals?module=M`: `arras.editor.module_info()`
-    of the active model
+    of the active model (`M` `arras`: the globals that belong to no module)
   - `POST /api/projects/<name>/globals`: `{"module", "values"}` -> the new
     `module_info()`, after `arras.editor.set_globals()` on the active model
     (stops the project's editors)
@@ -72,6 +73,12 @@ All `POST` requests must carry the header `X-Arras: 1` and a JSON body
   - `POST /api/editor/stop`: `{"project", "file"?, "module"?}` -> `{"stopped": bool}`
     (without `file`, every editor server of the project)
   - `POST /api/exit`: stop the editor servers and the page server
+  - `POST /api/exit/beacon`: `{"token"}` (`exit_token` of `/api/meta`) ->
+    `{"exit": true}`: what the page sends with `navigator.sendBeacon()` when
+    its window closes after the user chose to leave unsaved changes; stops
+    the servers after `EXIT_GRACE` seconds unless another request comes
+    first. It needs no `X-Arras` header (a beacon cannot send one), but its
+    JSON body must carry the token, which only the page can read
 
 Pages: `/` (the Arras Energy page), `/text/?project=P&folder=F&file=NAME` (text editor),
 and the planned tools at `/data/`, `/run/`, `/output/`.
@@ -93,6 +100,7 @@ import json
 import signal
 import atexit
 import logging
+import secrets
 import threading
 import subprocess
 import importlib.metadata
@@ -117,6 +125,10 @@ TEXT_LIMIT = 8 * 1024 * 1024
 
 CHECK_TIMEOUT = 120
 """Seconds a text editor check may take"""
+
+EXIT_GRACE = 3.0
+"""Seconds `POST /api/exit/beacon` waits before it stops the server; any
+other request in that time (the page reloading) cancels it"""
 
 MAX_UPLOAD = 512 * 1024 * 1024
 """Largest accepted upload request, in bytes"""
@@ -179,6 +191,9 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
     app.config["SERVERS"] = servers
     app.config["SHUTDOWN"] = shutdown or _shutdown
     app.config["EDITORS"] = editors
+    app.config["EXIT_GRACE"] = EXIT_GRACE
+    exit_token = secrets.token_urlsafe(16)
+    pending_exit = {"timer": None}
 
     from arras.editor._stub import blueprints # pylint: disable=import-outside-toplevel
     for bp in blueprints():
@@ -196,6 +211,14 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
         host = host.split("]")[0]+"]" if host.startswith("[") else host.rsplit(":", 1)[0]
         if not allow_remote and host not in _LOOPBACK:
             return jsonify(error="remote access is disabled"), 403
+        if pending_exit["timer"] is not None and request.path != "/api/exit/beacon":
+            pending_exit["timer"].cancel() # the page came back (a reload): keep running
+            pending_exit["timer"] = None
+        if request.method == "POST" and request.path == "/api/exit/beacon":
+            token = str((request.get_json(silent=True) or {}).get("token", ""))
+            if not request.is_json or not secrets.compare_digest(token, exit_token):
+                return jsonify(error="invalid exit token"), 403
+            return None
         if request.method == "POST":
             if request.headers.get("X-Arras") != "1":
                 return jsonify(error="missing X-Arras header"), 403
@@ -315,7 +338,7 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
     def meta():
         from arras.model import Model # pylint: disable=import-outside-toplevel
         editors_now = available()
-        return jsonify(application="arras", version=_version(), protocol=PROTOCOL, root=workspace().root,
+        return jsonify(application="arras", version=_version(), protocol=PROTOCOL, exit_token=exit_token, root=workspace().root,
             home=os.path.expanduser("~"), tools=TOOLS, folders=FOLDERS, model_formats=model_formats(editors_now),
             text_formats=TEXT_FORMATS, editors=[x.to_dict() for x in editors_now.values()],
             installs=Model.module_installer is not None)
@@ -672,6 +695,19 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
     def exit_server():
         servers.stop_all()
         threading.Timer(0.2, app.config["SHUTDOWN"]).start()
+        return jsonify(exit=True)
+
+    def exit_now():
+        pending_exit["timer"] = None
+        servers.stop_all()
+        app.config["SHUTDOWN"]()
+
+    @app.post("/api/exit/beacon")
+    def exit_beacon():
+        if pending_exit["timer"] is None:
+            pending_exit["timer"] = threading.Timer(app.config["EXIT_GRACE"], exit_now)
+            pending_exit["timer"].daemon = True
+            pending_exit["timer"].start()
         return jsonify(exit=True)
 
     return app
