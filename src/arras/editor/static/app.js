@@ -36,6 +36,7 @@ const S = {
   browse: null,        // projects folder chooser: {path, parent, folders, projects}
   settings: loadSettings(),
   resSort: {},         // Results table title -> {col, dir}
+  resView: {},         // Results table title -> "plot" when its plot is shown instead of its rows
   nextId: 1,
   replies: new Map(),  // command id -> {resolve, reject, timer}
 };
@@ -904,6 +905,76 @@ function sortedTable(t) {
       h("tbody", {}, rows.map(x => h("tr", {}, x.r.map(v => h("td", {}, v === null || v === undefined ? "–" : String(v)))))))));
 }
 
+// ---- Results plots ---------------------------------------------------------------
+// A results `plots` entry (arras.editor docs, decision 16.19) is drawn with the
+// vendored Plotly (static/vendor/plotly-basic.min.js, MIT), loaded on first use.
+let plotlyLoad = null;
+function loadPlotly() {
+  if (window.Plotly) return Promise.resolve(window.Plotly);
+  plotlyLoad = plotlyLoad || new Promise((ok, fail) => {
+    const s = document.createElement("script");
+    s.src = "/static/vendor/plotly-basic.min.js";
+    s.onload = () => ok(window.Plotly);
+    s.onerror = () => { plotlyLoad = null; fail(new Error("could not load the plotting library")); };
+    document.head.append(s);
+  });
+  return plotlyLoad;
+}
+
+// The plot elements are kept across renders (by frame and plot title), so that
+// Plotly.react keeps the zoom (uirevision) when the step or the results change.
+const plotEls = new Map();
+function plotView(f, r, p) {
+  const key = `${f.key}|${p.title}`;
+  let el = plotEls.get(key);
+  if (!el) { el = h("div", { class: "res-plot" }); plotEls.set(key, el); }
+  const axes = p.axes && p.axes.length ? p.axes : [""], n = Math.min(axes.length, 3), extra = Math.max(0, n - 2);
+  const traces = p.series.map(sr => ({ type: "scatter", mode: "lines+markers", marker: { size: 4 }, name: sr.name, x: p.x.values, y: sr.values,
+    ...(sr.axis > 1 && sr.axis <= n ? { yaxis: `y${sr.axis}` } : {}), ...(sr.dash ? { line: { dash: sr.dash } } : {}) }));
+  const layout = {
+    uirevision: p.title, height: 380, margin: { l: 60, r: n > 1 ? 60 + 50 * extra : 20, t: 10, b: 50 },
+    hovermode: "x unified", legend: { orientation: "h", y: -0.2 },
+    xaxis: { title: { text: p.x.title || "" }, type: p.x.date ? "date" : "linear", domain: [0, extra ? 0.9 : 1] },
+    yaxis: { title: { text: axes[0] }, zeroline: true },
+    ...(n > 1 ? { yaxis2: { title: { text: axes[1] }, overlaying: "y", side: "right", showgrid: false } } : {}),
+    ...(n > 2 ? { yaxis3: { title: { text: axes[2] }, overlaying: "y", side: "right", anchor: "free", position: 1, showgrid: false } } : {}),
+  };
+  const cur = p.current !== undefined && p.current !== null ? p.x.values[p.current] : undefined;
+  if (cur !== undefined) layout.shapes = [{ type: "line", xref: "x", yref: "paper", x0: cur, x1: cur, y0: 0, y1: 1, line: { color: "#c47f17", width: 1.5, dash: "dot" } }];
+  const name = (p.filename || p.title || "plot").replace(/[^\w.-]+/g, "_");
+  // no "Share chart" (it uploads the data to Chart Studio) and no selection tools
+  const config = { responsive: true, displaylogo: false, scrollZoom: true, showSendToCloud: false,
+    modeBarButtonsToRemove: ["sendDataToCloud", "select2d", "lasso2d"], toImageButtonOptions: { format: "png", filename: name, scale: 2 } };
+  const steps = !!(r.steps && r.steps.labels && r.steps.labels.length === p.x.values.length);
+  loadPlotly().then(P => {
+    P.react(el, traces, layout, config);
+    el.onPick = steps ? (i => post(f, { type: "step", step: i })) : null;
+    if (!el.dataset.bound) {  // a click on a point chooses that step
+      el.dataset.bound = "1";
+      el.on("plotly_click", ev => { const pt = ev.points && ev.points[0]; if (pt && el.onPick) el.onPick(pt.pointIndex); });
+    }
+  }).catch(err => { el.replaceChildren(h("div", { class: "empty" }, `No plot: ${err.message}`)); });
+  return h("div", { class: "res-plot-wrap" }, el,
+    h("div", { class: "hint" }, "Drag to zoom, double-click to reset; the toolbar pans, zooms and saves the plot as a PNG. "
+      + (steps ? "Click a point to show that step. " : "") + "Click a legend entry to hide or show it."));
+}
+function plotBlock(f, r, p) {
+  return h("div", { class: "res-block wide" }, h("h3", {}, p.title), plotView(f, r, p));
+}
+// a table with a plot: Data/Plot tabs choose its rows or its plot
+function tablePlotBlock(f, r, t, p) {
+  const view = S.resView[t.title] === "plot" ? "plot" : "data";
+  const tab = (key, text) => h("button", { role: "tab", class: "res-tab" + (view === key ? " active" : ""), "aria-selected": String(view === key),
+    onclick: () => { S.resView[t.title] = key; renderPage(); } }, text);
+  const bar = h("span", { class: "res-tabs", role: "tablist", "aria-label": `${t.title} view` }, tab("data", "Data"), tab("plot", "Plot"));
+  if (view === "data") {
+    const block = sortedTable(t);
+    block.querySelector("h3").append(bar);
+    return block;
+  }
+  return h("div", { class: "res-block wide" }, h("h3", {}, t.title, bar), plotView(f, r, p));
+}
+
 function resultsPage() {
   const none = noModule("results");
   if (none) return none;
@@ -923,7 +994,12 @@ function resultsPage() {
     h("div", { class: "card stat" }, h("div", { class: "k" }, c.label), h("div", { class: `v ${c.status || ""}` }, c.value)))));
   if (r.actions && r.actions.length) kids.push(h("div", { class: "res-actions" }, r.actions.map(a =>
     h("button", { title: a.tooltip || null, onclick: () => post(f, { type: "action", id: a.id }) }, a.title))));
-  if (r.tables && r.tables.length) kids.push(h("div", { class: "res-grid" }, r.tables.map(sortedTable)));
+  // a plot with `table` is the Plot view of that table (Data/Plot tabs); the others follow the tables
+  const plots = (r.plots || []).filter(p => p && p.x && p.series), tables = r.tables || [];
+  const linked = new Map(plots.filter(p => p.table && tables.some(t => t.title === p.table)).map(p => [p.table, p]));
+  const blocks = tables.map(t => linked.has(t.title) ? tablePlotBlock(f, r, t, linked.get(t.title)) : sortedTable(t))
+    .concat(plots.filter(p => !linked.has(p.table) || linked.get(p.table) !== p).map(p => plotBlock(f, r, p)));
+  if (blocks.length) kids.push(h("div", { class: "res-grid" }, blocks));
   if (r.log !== undefined && r.log !== null) kids.push(h("details", { open: r.status === "fail" }, h("summary", {}, "Solver report"), h("pre", { class: "log" }, r.log || "(no output)")));
   for (const n of r.notes || []) kids.push(h("div", { class: "res-block notes" }, h("h3", {}, n.title), n.items && n.items.length ? h("ul", {}, n.items.map(x => h("li", {}, x))) : null));
   return kids;

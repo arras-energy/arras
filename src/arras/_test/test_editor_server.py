@@ -61,6 +61,8 @@ def test_pages(client):
     assert b"Text editor" in client.get("/text/").data
     for name in ("app.js", "style.css", "text.js"):
         assert client.get(f"/static/{name}").status_code == 200
+    # Plotly for the Results plots is vendored (decision 16.19)
+    assert client.get("/static/vendor/plotly-basic.min.js").status_code == 200
     assert b"planned" in client.get("/run/").data
     assert b"not found" in client.get("/data/?project=none").data
 
