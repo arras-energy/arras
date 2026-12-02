@@ -11,8 +11,10 @@ Examples
     arras --edit -P ieee13
     arras --edit --root ~/studies -p 8070 --no-browser
 
-`arras --edit` prints the page URL and opens it in a browser; if an Arras
-Energy server is already running on the port, it opens the page there
+`arras --edit` prints the page URL, with the server's session token
+(`?token=...`, which every request must carry; `arras.editor.server`), and
+opens it in a browser; if an Arras Energy server is already running on the
+port, it opens the page there, with that server's token (`token_file()`),
 instead of starting another server. Module editors open only in the page
 (decision 16.1): `arras --edit FILE` is refused with a message saying so.
 """
@@ -20,11 +22,13 @@ instead of starting another server. Module editors open only in the page
 import os
 import sys
 import json
+import secrets
 import argparse
 import logging
 import threading
 import webbrowser
 import urllib.parse
+import urllib.error
 import urllib.request
 import importlib.metadata
 
@@ -41,16 +45,54 @@ DEFAULT_PORT = 8070
 def _local_url(host:str, port:int) -> str:
     return f"http://{'localhost' if host in ('127.0.0.1', '0.0.0.0') else host}:{port}/"
 
+def token_file(port:int) -> str:
+    """File where the Arras Energy server on `port` keeps its session token
+    while it runs (`~/.arras/var/editor-PORT.json`, readable only by the
+    user), so that `arras --edit` can open the page of a running server"""
+    from arras.folders import userdir # pylint: disable=import-outside-toplevel
+    return userdir("var", f"editor-{port}.json")
+
+def _write_token(port:int, token:str, root:str) -> str:
+    path = token_file(port)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if os.path.exists(path):
+        os.remove(path)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump({"token": token, "pid": os.getpid(), "root": root}, fh)
+    return path
+
+def _read_token(port:int) -> str|None:
+    try:
+        with open(token_file(port), encoding="utf-8") as fh:
+            return str(json.load(fh)["token"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
 def running_server(host:str, port:int) -> dict|None:
-    """Return `GET /api/meta` of an Arras Energy server on `host`:`port`, or
-    `None` if nothing answers there as one"""
-    url = _local_url(host, port) + "api/meta"
+    """Return `GET /api/meta` of an Arras Energy server on `host`:`port`, with
+    `token` added (its session token, from `token_file()`), or `None` if
+    nothing answers there as one
+
+    Exceptions
+    ----------
+    - `OSError`: an Arras Energy server runs there, but its token is unknown
+    """
+    token = _read_token(port)
+    url = _local_url(host, port) + "api/meta" + (f"?token={urllib.parse.quote(token)}" if token else "")
     try:
         with urllib.request.urlopen(url, timeout=1) as res:
             meta = json.load(res)
+    except urllib.error.HTTPError as err:
+        if err.code == 403 and b"session token" in err.read():
+            raise OSError(f"an Arras Energy server runs on port {port}, but its session token is unknown "
+                f"({token_file(port)}); stop it or use another port (-p)") from err
+        return None
     except (OSError, ValueError):
         return None
-    return meta if isinstance(meta, dict) and meta.get("application") == "arras" and "root" in meta else None
+    if not (isinstance(meta, dict) and meta.get("application") == "arras" and "root" in meta):
+        return None
+    return meta | {"token": token}
 
 def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|None=None,
         browser:bool=True) -> int:
@@ -78,17 +120,19 @@ def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|Non
     page = f"#{urllib.parse.quote(project)}" if project else ""
     meta = running_server(host, port)
     if meta:
+        url = f"{base}?token={urllib.parse.quote(meta['token'])}{page}"
         if project:
             try:
-                with urllib.request.urlopen(base+"api/projects/"+urllib.parse.quote(project), timeout=5):
+                with urllib.request.urlopen(base+"api/projects/"+urllib.parse.quote(project)
+                        +f"?token={urllib.parse.quote(meta['token'])}", timeout=5):
                     pass
             except OSError as err:
                 raise ValueError(f"project '{project}' not found in {meta['root']}") from err
         print(f"arras: using the Arras Energy server already running at {base}")
         print(f"    Projects... {meta['root']}")
-        print(f"    URL........ {base+page}")
+        print(f"    URL........ {url}")
         if browser:
-            webbrowser.open(base+page)
+            webbrowser.open(url)
         return 0
 
     from werkzeug.serving import make_server
@@ -100,17 +144,20 @@ def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|Non
     server = None
     local = host in ("127.0.0.1", "localhost", "::1")
     servers = EditorServers("127.0.0.1" if local else host)
-    app = create_app(root, allow_remote=not local, shutdown=lambda: server.shutdown(), servers=servers)
+    token = secrets.token_urlsafe(16)
+    url = f"{base}?token={token}{page}"
+    app = create_app(root, allow_remote=not local, shutdown=lambda: server.shutdown(), servers=servers, token=token)
     server = make_server(host, port, app, threaded=True)
+    tokens = _write_token(port, token, app.config["WORKSPACE"].root)
     print("")
     print("Arras Energy: create and edit models in your browser")
     print("")
     print(f"    Projects... {app.config['WORKSPACE'].root}")
-    print(f"    URL........ {base+page}")
+    print(f"    URL........ {url}")
     print("")
     print("    Ctrl-C to stop server")
     if browser:
-        threading.Timer(1.0, lambda: webbrowser.open(base+page)).start()
+        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -118,6 +165,8 @@ def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|Non
     finally:
         servers.stop_all()
         server.server_close()
+        if _read_token(port) == token:
+            os.remove(tokens)
     print("")
     print("Arras Energy: thanks for using Arras Energy!")
     print("")

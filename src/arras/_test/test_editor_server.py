@@ -166,7 +166,7 @@ def test_exit(app, post):
     assert app.config["STOPPED"] == [True]
 
 def test_exit_beacon(app, client):
-    """Closing the window stops the server after a grace period,
+    """Leaving the window stops the server after a grace period,
     unless the page comes back (a reload); the beacon needs the page's token"""
     import time # pylint: disable=import-outside-toplevel
     token = client.get("/api/meta").get_json()["exit_token"]
@@ -181,19 +181,23 @@ def test_exit_beacon(app, client):
     time.sleep(0.5)
     assert app.config["STOPPED"] == [True]
 
-def test_exit_last_page(app, client, post):
-    """Closing a page window stops the server only when it was the last one open"""
-    import time # pylint: disable=import-outside-toplevel
-    token = client.get("/api/meta").get_json()["exit_token"]
-    app.config["EXIT_GRACE"] = 0.3
-    assert post("/api/page", {"page": "a"}) == (200, {"pages": 1})
-    assert post("/api/page", {"page": "b"}) == (200, {"pages": 2})
-    client.post("/api/exit/beacon", json={"token": token, "page": "a"}) # b is still open
-    time.sleep(0.5)
-    assert app.config["STOPPED"] == []
-    client.post("/api/exit/beacon", json={"token": token, "page": "b"}) # the last one
-    time.sleep(0.5)
-    assert app.config["STOPPED"] == [True]
+def test_session_token(tmp_path):
+    """With a token, requests need it: the page URL's ?token= sets the cookie and is
+    redirected without it; then the cookie is enough (16.23)"""
+    from arras.editor.server import create_app, token_cookie # pylint: disable=import-outside-toplevel
+    app = create_app(str(tmp_path / "root"), token="secret", servers=EditorServers())
+    client = app.test_client()
+    assert client.get("/api/meta").status_code == 403
+    assert client.get("/").status_code == 403
+    assert client.get("/api/meta?token=wrong").status_code == 403
+    assert client.get("/api/meta?token=secret").status_code == 200
+    res = client.get("/?token=secret")
+    assert res.status_code == 303 and res.headers["Location"] == "/"
+    assert token_cookie("secret") + "=secret" in res.headers["Set-Cookie"] and "HttpOnly" in res.headers["Set-Cookie"]
+    assert client.get("/").status_code == 200 # the cookie
+    assert client.post("/api/projects/new", json={"name": "t"}, headers=HEADERS).status_code == 200
+    other = app.test_client() # no cookie
+    assert other.post("/api/projects/new", json={"name": "u"}, headers=HEADERS).status_code == 403
 
 def test_core_globals(client, post):
     """The Settings tab's arras globals (no module) are read and changed in the active model"""

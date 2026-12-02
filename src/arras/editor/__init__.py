@@ -67,11 +67,15 @@ The page follows `UIDESIGN.md` (decisions 16.14 to 16.22):
     the display precision of every unit that the module's classes use,
     data import, and agents.
 
-  - *Exit* asks first ("Exit without saving changes?" when a module
-    editor has unsaved changes), then stops the server and closes the
-    window. Closing the last window of the page stops the server
-    (`POST /api/exit/beacon`); with unsaved changes, the browser first
-    asks to leave.
+  - *Exit* and closing the window do the same: *Exit* asks first ("Exit
+    without saving changes?" when a module editor has unsaved changes),
+    closing the window makes the browser ask to leave; then the server
+    stops (`POST /api/exit`, `POST /api/exit/beacon`) and the window
+    closes.
+
+  - The page URL that `arras --edit` prints and opens carries the server's
+    session token (`?token=...`), which every request must carry
+    (`arras.editor.server`).
 
 Description
 -----------

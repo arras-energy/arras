@@ -10,6 +10,12 @@ tools' pages mounted at `/data/`, `/run/`, and `/output/`.
 API
 ---
 
+When the app is created with a `token` (`arras --edit` always makes one),
+every request must carry it: as the `token` query parameter of the page URL
+that `arras --edit` prints and opens, which sets the session cookie
+(`token_cookie()`, HttpOnly, SameSite=Strict) and is redirected to the same
+URL without the token, then as that cookie; other requests get status 403.
+
 All `POST` requests must carry the header `X-Arras: 1` and a JSON body
 (except `upload`, which is `multipart/form-data`); errors return
 `{"error": message}` with status 400 (or 403/404).
@@ -73,15 +79,13 @@ All `POST` requests must carry the header `X-Arras: 1` and a JSON body
   - `POST /api/editor/stop`: `{"project", "file"?, "module"?}` -> `{"stopped": bool}`
     (without `file`, every editor server of the project)
   - `POST /api/exit`: stop the editor servers and the page server
-  - `POST /api/page`: `{"page"}` -> `{"pages": n}`: a page window opened (or
-    came back from the browser's back-forward cache) with the id `page`
-  - `POST /api/exit/beacon`: `{"token", "page"?}` (`exit_token` of
-    `/api/meta`) -> `{"exit": true}`: what the page sends with
-    `navigator.sendBeacon()` when its window closes or leaves; when no other
-    page window is open (`POST /api/page`), stops the servers after
-    `EXIT_GRACE` seconds unless another request comes first (a reload). It
-    needs no `X-Arras` header (a beacon cannot send one), but its JSON body
-    must carry the token, which only the page can read
+  - `POST /api/exit/beacon`: `{"token"}` (`exit_token` of `/api/meta`) ->
+    `{"exit": true}`: what the page sends with `navigator.sendBeacon()` when
+    the user closes or leaves its window (after the browser asked); stops
+    the servers after `EXIT_GRACE` seconds unless another request comes
+    first (a reload). It needs no `X-Arras` header (a beacon cannot send
+    one), but its JSON body must carry the token, which only the page can
+    read
 
 Pages: `/` (the Arras Energy page), `/text/?project=P&folder=F&file=NAME` (text editor),
 and the planned tools at `/data/`, `/run/`, `/output/`.
@@ -103,12 +107,14 @@ import json
 import signal
 import atexit
 import logging
+import hashlib
 import secrets
 import threading
 import subprocess
+import urllib.parse
 import importlib.metadata
 
-from flask import Flask, jsonify, request, send_from_directory, abort
+from flask import Flask, Response, jsonify, redirect, request, send_from_directory, abort
 
 from arras.editor import (Editor, EditorError, PROTOCOL, editors, editors_for, model_modules,
     module_info, set_globals, remove_module)
@@ -130,9 +136,8 @@ CHECK_TIMEOUT = 120
 """Seconds a text editor check may take"""
 
 EXIT_GRACE = 3.0
-"""Seconds `POST /api/exit/beacon` waits, after the last page window closed,
-before it stops the server; any other request in that time (the page
-reloading) cancels it"""
+"""Seconds `POST /api/exit/beacon` waits before it stops the server; any
+other request in that time (the page reloading) cancels it"""
 
 MAX_UPLOAD = 512 * 1024 * 1024
 """Largest accepted upload request, in bytes"""
@@ -167,7 +172,14 @@ def model_formats(available:dict[str, Editor]) -> list[str]:
         result.extend(x for x in editor.formats if x not in result)
     return result
 
-def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorServers|None=None) -> Flask:
+def token_cookie(token:str) -> str:
+    """Name of the session cookie for `token`: `arras_` and the first 12 hex
+    digits of the SHA-256 of the token (browsers share `localhost` cookies
+    across ports, so each server has its own cookie)"""
+    return "arras_" + hashlib.sha256(token.encode()).hexdigest()[:12]
+
+def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorServers|None=None,
+        token:str|None=None) -> Flask:
     """Create the page application
 
     Arguments
@@ -177,6 +189,9 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
     - `shutdown`: function called by `POST /api/exit` after the editor
       servers are stopped (default: raise `SIGINT` in the server process)
     - `servers`: editor server manager (default: a new `EditorServers`)
+    - `token`: session token every request must carry (the `token` query
+      parameter of the page URL, then the session cookie it sets), or `None`
+      for none (tests)
 
     Returns
     -------
@@ -198,7 +213,11 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
     app.config["EXIT_GRACE"] = EXIT_GRACE
     exit_token = secrets.token_urlsafe(16)
     pending_exit = {"timer": None}
-    pages = set() # ids of the open page windows (POST /api/page, /api/exit/beacon)
+    cookie = token_cookie(token) if token is not None else None
+
+    def _set_token(res):
+        res.set_cookie(cookie, token, httponly=True, samesite="Strict", path="/")
+        return res
 
     from arras.editor._stub import blueprints # pylint: disable=import-outside-toplevel
     for bp in blueprints():
@@ -216,12 +235,24 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
         host = host.split("]")[0]+"]" if host.startswith("[") else host.rsplit(":", 1)[0]
         if not allow_remote and host not in _LOOPBACK:
             return jsonify(error="remote access is disabled"), 403
+        if token is not None:
+            given = request.args.get("token")
+            if given is not None and secrets.compare_digest(given.encode(), token.encode()):
+                if request.method == "GET" and not request.path.startswith("/api/"):
+                    # the page URL: set the cookie and drop the token from the address bar
+                    query = urllib.parse.urlencode([(k, v) for k, v in request.args.items(multi=True) if k != "token"])
+                    return _set_token(redirect(request.path + ("?" + query if query else ""), code=303))
+            elif not secrets.compare_digest(request.cookies.get(cookie, "").encode(), token.encode()):
+                message = "missing or invalid session token: open the URL that arras --edit printed"
+                if request.path.startswith("/api/"):
+                    return jsonify(error=message), 403
+                return Response(message + "\n", status=403, mimetype="text/plain")
         if pending_exit["timer"] is not None and request.path != "/api/exit/beacon":
             pending_exit["timer"].cancel() # the page came back (a reload): keep running
             pending_exit["timer"] = None
         if request.method == "POST" and request.path == "/api/exit/beacon":
-            token = str((request.get_json(silent=True) or {}).get("token", ""))
-            if not request.is_json or not secrets.compare_digest(token, exit_token):
+            sent = str((request.get_json(silent=True) or {}).get("token", ""))
+            if not request.is_json or not secrets.compare_digest(sent, exit_token):
                 return jsonify(error="invalid exit token"), 403
             return None
         if request.method == "POST":
@@ -707,15 +738,9 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
         servers.stop_all()
         app.config["SHUTDOWN"]()
 
-    @app.post("/api/page")
-    def page_open():
-        pages.add(str(body()["page"]))
-        return jsonify(pages=len(pages))
-
     @app.post("/api/exit/beacon")
     def exit_beacon():
-        pages.discard(str((request.get_json(silent=True) or {}).get("page", "")))
-        if not pages and pending_exit["timer"] is None:
+        if pending_exit["timer"] is None:
             pending_exit["timer"] = threading.Timer(app.config["EXIT_GRACE"], exit_now)
             pending_exit["timer"].daemon = True
             pending_exit["timer"].start()

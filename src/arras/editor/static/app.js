@@ -836,7 +836,8 @@ function fileRow(f) {
     h("td", { class: "num" }, size(f.size)),
     h("td", {}, when(f.modified)),
     h("td", { class: "actions" }, edit,
-      h("a", { href: `${href}?download=1` }, h("button", { class: "link small", title: "Download" }, "Download")),
+      // download: no page navigation, so the browser does not ask to leave
+      h("a", { href: `${href}?download=1`, download: f.name }, h("button", { class: "link small", title: "Download" }, "Download")),
       h("button", { class: "link small", onclick: () => renameFile(f.name) }, "Rename"),
       h("button", { class: "link small danger", onclick: () => removeFile(f.name) }, "Delete")));
 }
@@ -869,7 +870,7 @@ function filesSection() {
     planned.length ? h("p", { class: "muted tools-note" }, "Planned tools: ", planned.map((t, i) => [i ? ", " : "",
       // location.replace(): no history entry, so that Exit can still close the window (16.22)
       h("a", { href: `/${t.name}/?project=${enc(p.name)}`, title: t.summary,
-        onclick: (e) => { e.preventDefault(); location.replace(e.currentTarget.href); } }, t.title)])) : null);
+        onclick: (e) => { e.preventDefault(); S.navigating = true; location.replace(e.currentTarget.href); } }, t.title)])) : null);
 }
 
 function projectPage() {
@@ -1230,14 +1231,12 @@ function exitServer() {
   dlg.showModal();
 }
 
-// Closing the window: with unsaved changes the browser asks to leave (its own
-// words: browsers do not show a page's text). When the window closes or
-// leaves, the page sends POST /api/exit/beacon with its id, and the server
-// stops when no other page window is open (POST /api/page), after a short
-// wait, so a reload keeps it running.
-const PAGE_ID = (() => { try { return crypto.randomUUID(); } catch (_) { return `${Date.now()}-${Math.random().toString(36).slice(2)}`; } })();
-function pageOpen() { api("/api/page", { page: PAGE_ID }).catch(() => { /* server stopped */ }); }
-function unsaved() { return !S.exited && [...S.frames.values()].some(f => f.state && f.state.dirty); }
+// Closing the window does what Exit does (16.22): the browser asks first (in
+// its own words: browsers do not show a page's text), and when the user
+// leaves, the page sends POST /api/exit/beacon and the server stops after a
+// short wait, so a reload keeps it running. The planned tools' links
+// (S.navigating) leave without asking.
+function closing() { return !S.exited && !S.navigating; }
 
 // ---- start -----------------------------------------------------------------------
 
@@ -1268,16 +1267,15 @@ async function start() {
     const inField = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName);
     if (mod && e.key.toLowerCase() === "z" && !inField && activeFrame()) { e.preventDefault(); post(activeFrame(), { type: e.shiftKey ? "redo" : "undo" }); }
   });
-  window.addEventListener("beforeunload", (e) => { if (unsaved()) { e.preventDefault(); e.returnValue = ""; } });
-  window.addEventListener("pagehide", () => {  // with unsaved changes, reached only after the user chose to leave
+  window.addEventListener("beforeunload", (e) => { if (closing()) { e.preventDefault(); e.returnValue = ""; } });
+  window.addEventListener("pagehide", () => {  // reached only after the user chose to leave
     if (!S.exited && S.meta && S.meta.exit_token) {
-      navigator.sendBeacon("/api/exit/beacon", new Blob([JSON.stringify({ token: S.meta.exit_token, page: PAGE_ID })], { type: "application/json" }));
+      navigator.sendBeacon("/api/exit/beacon", new Blob([JSON.stringify({ token: S.meta.exit_token })], { type: "application/json" }));
     }
   });
-  window.addEventListener("pageshow", (e) => { if (e.persisted && !S.exited) pageOpen(); });  // back from the back-forward cache
+  window.addEventListener("pageshow", (e) => { if (e.persisted) S.navigating = false; });  // back from the back-forward cache
   try {
     await loadMeta();
-    pageOpen();
     await loadProjects();
   } catch (err) {
     toast(err.message, true);

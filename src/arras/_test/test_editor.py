@@ -5,6 +5,7 @@ import os
 import sys
 import json
 import doctest
+import urllib.error
 import importlib.metadata
 
 import pytest
@@ -302,6 +303,43 @@ object node { name "n3"; }
 
 def test_running_server_none():
     assert arras.editor.cli.running_server("127.0.0.1", arras.editor.servers.free_port()) is None
+
+def test_serve_token(tmp_path, monkeypatch, capsys):
+    """`arras --edit` prints the URL with the session token, keeps the token in its
+    token file while it runs, and a second `arras --edit` opens the page with it (16.23)"""
+    import threading, time, urllib.request # pylint: disable=import-outside-toplevel,multiple-imports
+    monkeypatch.setenv("ARRAS_USERDIR", str(tmp_path / "user"))
+    cli = arras.editor.cli
+    port = arras.editor.servers.free_port()
+    stop = {}
+    import arras.editor.server as server_module # pylint: disable=import-outside-toplevel
+    made = server_module.create_app
+    def create_app(*args, **kwargs):
+        app = made(*args, **kwargs)
+        stop["app"] = app
+        return app
+    monkeypatch.setattr(server_module, "create_app", create_app)
+    thread = threading.Thread(target=cli.serve, args=(str(tmp_path / "root"), "127.0.0.1", port), kwargs={"browser": False}, daemon=True)
+    thread.start()
+    for _ in range(50):
+        if cli.running_server("127.0.0.1", port):
+            break
+        time.sleep(0.1)
+    meta = cli.running_server("127.0.0.1", port)
+    token = meta["token"]
+    assert token and oct(os.stat(cli.token_file(port)).st_mode & 0o777) == "0o600"
+    out = capsys.readouterr().out
+    assert f"?token={token}" in out
+    with pytest.raises(urllib.error.HTTPError) as err: # no token: refused
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/api/meta", timeout=2)
+    assert err.value.code == 403
+    assert cli.serve(str(tmp_path / "root"), "127.0.0.1", port, browser=False) == 0 # reuses it
+    assert f"?token={token}" in capsys.readouterr().out
+    os.remove(cli.token_file(port)) # a server whose token is unknown is reported
+    with pytest.raises(OSError, match="session token is unknown"):
+        cli.running_server("127.0.0.1", port)
+    stop["app"].config["SHUTDOWN"]()
+    thread.join(5)
 
 SOURCE = """class node { double V; }
 class meter { object node; double P; }
