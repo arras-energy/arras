@@ -1,6 +1,4 @@
-# Third-party dependencies (read by pyproject.toml); numpy and scipy are for the
-# PYPOWER solver vendored in src/arras/_pypower
-numpy
-scipy
+# Third-party dependencies (read by pyproject.toml); the vendored PYPOWER solver
+# and its numpy and scipy are in arras-pypower (decision 1.19, #108)
 # the model editor's page server (arras --edit, arras.editor)
 flask
