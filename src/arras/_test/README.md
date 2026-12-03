@@ -32,7 +32,10 @@ distribution is installed for them. The module packages, including
 `powerflow` (`arras-energy/arras-powerflow` since #103), have their own
 tests in their repositories. Tests that use
 the user folder point `ARRAS_USERDIR` at a temporary folder, so nothing is
-written to `~/.arras`.
+written to `~/.arras`. The URL tests (`test_urls.py`,
+`test_project_urls.py`) download from the `web` fixture of `conftest.py`, a
+local HTTP server on `127.0.0.1` with `NO_PROXY` set for it, so they use no
+network either.
 
 test_folders.py
 ---------------
@@ -274,6 +277,52 @@ Fast, self-contained tests of the module installs of `arras.model`
 Run it alone with:
 
 	pytest src/arras/_test/test_module_install.py
+
+test_urls.py
+------------
+
+Fast tests of URL access (decisions 1.20, 2.16, 6.19, 6.20), with files
+served by the `web` fixture on `127.0.0.1` and a stand-in for
+`subprocess.run` in place of `pip`:
+
+- `arras.urls`: `is_url()`, `raw()`, `basename()`, `extension()`,
+  `github_archive()`, `fetch()` and its errors (HTTP errors, no server,
+  not a URL, the size limits, not UTF-8, `ARRAS_URL_ACCESS=off`), the
+  `ARRAS_URL_TIMEOUT` and `ARRAS_URL_MAXSIZE` settings, `download()` (no
+  overwrite, no partial file), `localfile()` (one download per process,
+  `refresh`, names), `clear()`, and the module docstring examples;
+- `arras.folders.findfile()` with a URL, and the warning when it cannot
+  be downloaded;
+- models read from URLs (`Model(URL)`, `read()`, `read_glm()`,
+  `read_json()`), `#include` of a URL, relative includes from a URL (and
+  the fallback to local files), `#wget` and `#curl` of binary files, and
+  the comments of macro lines;
+- `module NAME @ "URL";`: a `.py` URL run by the runner, the installer
+  called with the URL, the URL in `write_glm()` and `write_json()` and read
+  back from JSON, syntax errors, `module_requirement()`, and
+  `install_module()` with a URL;
+- `arras --run URL` and `run_arguments()`.
+
+Run it alone with:
+
+	pytest src/arras/_test/test_urls.py
+
+test_project_urls.py
+--------------------
+
+Fast tests of projects and project files from URLs (decisions 16.27,
+16.28), with archives built in the tests and served by the `web` fixture:
+`Workspace.download()` from zip and tar archives (with and without a
+project record), from one model, and from a GitHub folder (the archive URL
+replaced by a local one), the archive rules (unsafe paths, links, too many
+files, too many bytes, not an archive), `reuse`, `Project.import_url()`,
+the page server API (`/api/projects/download`, `/api/projects/<name>/import`,
+modules added from a URL), and `arras -P URL`
+(`arras.editor.cli.download_project()`).
+
+Run it alone with:
+
+	pytest src/arras/_test/test_project_urls.py
 
 test_find.py
 ------------
