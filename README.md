@@ -4,7 +4,7 @@
 
 # Welcome
 
-[Arras Energy](https://www.arras.energy/) is a release of [HiPAS GridLAB-D](https://github.com/slacgismo/hipas-gridlabd) supported by the Linux Foundation under LF Energy. [GridLAB-D](https://www.gridlabd.org/) was developed at Pacific Northwest National Laboratory with funding from the US Department of Energy.
+[Arras Energy](https://www.arras.energy/) is a Python port of [HiPAS GridLAB-D](https://github.com/slacgismo/hipas-gridlabd) developed at SLAC National Accelerator Laboratory with funding from the California Energy Commission and supported by the Linux Foundation as an LF Energy project. [GridLAB-D](https://www.gridlabd.org/) was developed at Pacific Northwest National Laboratory with funding from the US Department of Energy.
 
 ## Documentation
 
@@ -12,103 +12,29 @@ See https://arras-energy.github.io/arras for the command line interface and supp
 
 See https://docs.gridlabd.us/ for documentation of the HiPAS GridLAB-D simulator.
 
-## Python API
+## Model editor
 
-`arras.Globals` holds the GridLAB-D global variables with the defaults that `gridlabd` uses. Users get, set, and create globals, and evaluate the `${...}` pseudo-globals and expansions that GLM files use:
+Arras Energy includes a basic user interface that support the `arras` modules. Running `arras` (with no `--run`; `--edit` is optional) opens the Arras Energy model editor in a browser. Its page manages projects, folders that collect the models, data, runs, and outputs of one study (in `~/arras-projects` unless `--root` or `ARRAS_PROJECTS` says otherwise; the page's projects folder dropdown changes it), and edits the active model of a project in the editors of its modules: a project that uses `module pypower;` edits it in Arras PyPower, the editor of the `arras-pypower` distribution, whose tabs (*Network*, *Case*, *Multistep*) and solver dropdowns (*Run PF*, *Run OPF*) appear in the page. The page follows [`UIDESIGN.md`](UIDESIGN.md): a top bar with the project name, the projects folder, *Undo*/*Redo*, the active module, and its solvers; a *Project* tab with *New*, *Open*, *Save*, *Save as*, the files, and the module manager; the module's tabs; and *Results*, *Issues*, *Agent*, and *Settings*. Models whose modules provide no editor open in a text editor that checks them with `arras.model`.
 
-```python
->>> from arras import Globals
->>> g = Globals()
->>> g.get("starttime")
-'2000-01-01 00:00:00 UTC'
->>> g.expand("${RANGE,1,5,2}")
-'1,3,5'
+```bash
+arras                        # the Arras Energy page, at http://localhost:8070/
+arras -P ieee13              # open project ieee13
+arras --run ieee13           # run the active model of project ieee13
+arras --run model.glm        # run a model file
 ```
 
-See the [`arras.globals` documentation](https://arras-energy.github.io/arras/arras/globals.html) for the full list.
+A module distribution provides an editor for its module with an `arras.editors` entry point named for the module, whose value is an `arras.editor.Editor`. The editor is a local web server for one file, started with the command `Editor.command()` returns; an editor that sets `Editor.embeds` runs in a frame of the page and exports its tabs, solvers, results, and issues with the page protocol:
 
-`arras.Class` holds GridLAB-D object class definitions. Users register classes, declare properties as a GLM `class { ... }` block does, look up properties through the inheritance chain, and print a class as `gridlabd --modhelp` does:
-
-```python
->>> from arras import Class
->>> node = Class("node", module="powerflow")
->>> node.publish("voltage_A[V]", "complex")
-<Property node.voltage_A:complex[V]>
->>> test = Class.declare("test")
->>> test.set_parent(node)
->>> test.add_property("x", "double", unit="MW")
-<Property test.x:double[MW]>
->>> test.find_property("voltage_A").oclass.name
-'node'
+```toml
+[project.entry-points."arras.editors"]
+pypower = "pypower.editor:EDITOR"
 ```
 
-See the [`arras.oclass` documentation](https://arras-energy.github.io/arras/arras/oclass.html) for the rules each method follows.
+See the [`arras.editor` documentation](https://arras-energy.github.io/arras/arras/editor.html) for the options, the editor API, the page protocol, and what is not promised. The page is modeled on the front tool of [eudoxys/pptools](https://github.com/eudoxys/pptools).
 
-`arras.Units` is the GridLAB-D unit manager. It reads the same `unitfile.txt` that `gridlabd` uses, derives compound units such as `m/s` on request, and converts values between units with the same dimensions:
+## `gridlabd` modules supported in Arras Energy
 
-```python
->>> from arras import Units
->>> units = Units()
->>> round(units.convert(212,"degF","degC"),3)
-99.999
->>> round(units.convert(1,"kWh","Btu"),3)
-3412.969
-```
-
-See the [`arras.units` documentation](https://arras-energy.github.io/arras/arras/units.html) for the unit file syntax and the gridlabd parsing behaviors it reproduces.
-
-`arras.Model` holds a gridlabd model: globals, modules, the classes that modules provide and the runtime classes that GLM `class` blocks declare, schedules, filters, and objects keyed on name. Users read and write GLM and gridlabd's JSON format, search objects with regular expressions, add and delete objects, and get and set properties, which are checked against the object's class:
-
-```python
->>> from arras import Model
->>> m = Model()
->>> m.read_glm("""
-... class meter { double power[kW]; enumeration {OFF=0, ON=1} status; }
-... object meter { name m1; power 1.5 MW; }
-... """)
->>> m.get_property("m1", "power")
-'1500.0 kW'
->>> m.add_object("meter", "m2", status="ON", parent="m1")
-'m2'
->>> m.find("^m")
-['m1', 'm2']
->>> m.write_json("model.json")  # doctest: +SKIP
-```
-
-Module classes come from JSON that gridlabd writes (`gridlabd -o FILE.json` or `gridlabd --modhelp=json MODULE`), read with `Model.load_classes()` or `Model.read_json()`. See the [`arras.model` documentation](https://arras-energy.github.io/arras/arras/model.html) for the value checks, the GLM directives supported, and the differences from gridlabd.
-
-`arras.Module` holds a GridLAB-D module: its version, the classes it registers, and the solvers that keep the simulation clock synchronized. Users attach Python callables to the hooks that gridlabd modules export (`on_sync`, `clock_update`, the deltamode functions, ...) and run the dispatchers, which call every loaded module in load order and combine the results as the gridlabd core does:
-
-```python
->>> from arras import Module
->>> tape = Module("tape", sync=lambda t: t + 3600)
->>> recorder = tape.register_class("recorder", passconfig="BOTTOMUP")
->>> powerflow = Module("powerflow", sync=lambda t: -(t + 60))
->>> Module.syncall(946684800)
--946684860
-```
-
-A negative time is a soft event; the earliest time by absolute value is kept. Class heartbeat solvers (`set_heartbeat()`) and the core's internal items (random variables, schedules, loadshapes, transforms, and enduses, added with `Module.add_internal()`) are combined the same way by `Module.internalsyncall()`, which gridlabd runs before each set of object passes. See the [`arras.module` documentation](https://arras-energy.github.io/arras/arras/module.html) for each solver's arguments and the dispatchers' rules.
-
-`arras.Runner` solves the quasi-steady time series of a model in Python, as the gridlabd core main loop does, without running `gridlabd`. The `arras --run` command uses it: `arras --run -D NAME=VALUE model.glm -o result.json`, or `arras --run PROJECT` for the active model of a project that is ready to run. Objects get their behavior from GLM event handlers such as `on_sync "python:module.function";`, a Python function called as `function(name, t)` that returns the time of the object's next event. Modules get theirs from the solvers attached to `arras.Module` and from the `on_init(t)` ... `on_term(t)` functions of a Python module `NAME.py` that the model loads with `module NAME;`; internal items and class heartbeats are synchronized at each time, as gridlabd does. Users run a simulation in the foreground, or in a background thread with a progress callback that takes any of the optional arguments `timestamp`, `percent`, `stdout`, and `stderr`:
-
-```python
->>> from arras import Runner
->>> done = []
->>> r = Runner("model.glm", background=True, progress=lambda percent: done.append(percent))  # doctest: +SKIP
->>> r.running  # doctest: +SKIP
-True
->>> r.wait()  # doctest: +SKIP
-0
->>> done[-1]  # doctest: +SKIP
-100.0
-```
-
-See the [`arras.runner` documentation](https://arras-energy.github.io/arras/arras/runner.html) for the command line options, the synchronization passes, the handler rules, and the differences from gridlabd.
-
-## gridlabd modules in Arras Energy
-
-Some gridlabd modules are ported to Python packages. A model loads one as gridlabd does, with `module NAME;`, and its objects work in `arras.Runner` simulations. None is installed with `arras`: they are in their own distributions, named `arras-NAME`, in the repositories `arras-energy/arras-NAME`. When a model loads a module that no installed package provides, `arras` looks for the repository `arras-energy/arras-NAME` and, if it exists, installs it with `pip` into the running Python, so the first run that loads it needs the network (set `ARRAS_MODULE_INSTALL=0` to turn this off; see `arras.model.install_module()`). Users can also install a module's distribution ahead of time:
+Some widely-used `gridlabd` modules are ported to Python packages. A model loads one as `gridlabd` does (with `module NAME;` in GLM or the `module` key in JSON) and its objects work in `arras.Runner` simulations. They are installed in `arras` using their own distributions named `arras-NAME`, in the repositories `arras-energy/arras-NAME`. When a model loads a module that no installed package provides, `arras` looks for the repository `arras-energy/arras-NAME` and, if it exists, installs it with `pip` into the current Python environment, so the first run that loads it needs network access (set `ARRAS_MODULE_INSTALL=0` to turn this off; see `arras.model.install_module()`). Users can also install a module's distribution ahead of time, i.e., using the commands
 
 ```bash
 pip install "arras-assert @ git+https://github.com/arras-energy/arras-assert"
@@ -122,9 +48,15 @@ pip install "arras-residential @ git+https://github.com/arras-energy/arras-resid
 pip install "arras-tape @ git+https://github.com/arras-energy/arras-tape"
 ```
 
+Developers can use the `@COMMIT` syntax to install specific commits, branches, or pull requests, e.g., 
+
+```bash
+pip install "arras-assert @ git+https://github.com/arras-energy/arras-assert@COMMIT"
+```
+
 ### Assert
 
-The first is the `assert` module (distribution `arras-assert`), whose objects check properties at each time step and stop the simulation when a check fails:
+The `assert` module (distribution `arras-assert`) objects check properties at each time step and stop the simulation when a check fails:
 
 ```python
 >>> from arras import Model, Runner
@@ -290,25 +222,109 @@ object cost { name c; parent m; type "FOOD|LIGHTS"; }
 
 Deltamode is not supported. See the [`reliability` documentation](https://arras-energy.github.io/arras-reliability) for the classes, the module globals, the functions the classes call on the objects of other modules, and the differences from gridlabd.
 
-## Model editor
+## Python API
 
-`arras` (with no `--run`; `--edit` is optional) opens the Arras Energy model editor in a browser. Its page manages projects, folders that collect the models, data, runs, and outputs of one study (in `~/arras-projects` unless `--root` or `ARRAS_PROJECTS` says otherwise; the page's projects folder dropdown changes it), and edits the active model of a project in the editors of its modules: a project that uses `module pypower;` edits it in Arras PyPower, the editor of the `arras-pypower` distribution, whose tabs (*Network*, *Case*, *Multistep*) and solver dropdowns (*Run PF*, *Run OPF*) appear in the page. The page follows [`UIDESIGN.md`](UIDESIGN.md): a top bar with the project name, the projects folder, *Undo*/*Redo*, the active module, and its solvers; a *Project* tab with *New*, *Open*, *Save*, *Save as*, the files, and the module manager; the module's tabs; and *Results*, *Issues*, *Agent*, and *Settings*. Models whose modules provide no editor open in a text editor that checks them with `arras.model`.
+### Globals
+`arras.Globals` holds the GridLAB-D global variables with the defaults that `gridlabd` uses. Users get, set, and create globals, and evaluate the `${...}` pseudo-globals and expansions that GLM files use:
 
-```bash
-arras                        # the Arras Energy page, at http://localhost:8070/
-arras -P ieee13              # open project ieee13
-arras --run ieee13           # run the active model of project ieee13
-arras --run model.glm        # run a model file
+```python
+>>> from arras import Globals
+>>> g = Globals()
+>>> g.get("starttime")
+'2000-01-01 00:00:00 UTC'
+>>> g.expand("${RANGE,1,5,2}")
+'1,3,5'
 ```
 
-A module distribution provides an editor for its module with an `arras.editors` entry point named for the module, whose value is an `arras.editor.Editor`. The editor is a local web server for one file, started with the command `Editor.command()` returns; an editor that sets `Editor.embeds` runs in a frame of the page and exports its tabs, solvers, results, and issues with the page protocol:
+See the [`arras.globals` documentation](https://arras-energy.github.io/arras/arras/globals.html) for the full list.
 
-```toml
-[project.entry-points."arras.editors"]
-pypower = "pypower.editor:EDITOR"
+### Classes
+`arras.Class` holds GridLAB-D object class definitions. Users register classes, declare properties as a GLM `class { ... }` block does, look up properties through the inheritance chain, and print a class as `gridlabd --modhelp` does:
+
+```python
+>>> from arras import Class
+>>> node = Class("node", module="powerflow")
+>>> node.publish("voltage_A[V]", "complex")
+<Property node.voltage_A:complex[V]>
+>>> test = Class.declare("test")
+>>> test.set_parent(node)
+>>> test.add_property("x", "double", unit="MW")
+<Property test.x:double[MW]>
+>>> test.find_property("voltage_A").oclass.name
+'node'
 ```
 
-See the [`arras.editor` documentation](https://arras-energy.github.io/arras/arras/editor.html) for the options, the editor API, the page protocol, and what is not promised. The page is modeled on the front tool of [eudoxys/pptools](https://github.com/eudoxys/pptools).
+See the [`arras.oclass` documentation](https://arras-energy.github.io/arras/arras/oclass.html) for the rules each method follows.
+
+### Units
+
+`arras.Units` is the GridLAB-D unit manager. It reads the same `unitfile.txt` that `gridlabd` uses, derives compound units such as `m/s` on request, and converts values between units with the same dimensions:
+
+```python
+>>> from arras import Units
+>>> units = Units()
+>>> round(units.convert(212,"degF","degC"),3)
+99.999
+>>> round(units.convert(1,"kWh","Btu"),3)
+3412.969
+```
+
+See the [`arras.units` documentation](https://arras-energy.github.io/arras/arras/units.html) for the unit file syntax and the gridlabd parsing behaviors it reproduces.
+
+### Model
+
+`arras.Model` holds a gridlabd model: globals, modules, the classes that modules provide and the runtime classes that GLM `class` blocks declare, schedules, filters, and objects keyed on name. Users read and write GLM and gridlabd's JSON format, search objects with regular expressions, add and delete objects, and get and set properties, which are checked against the object's class:
+
+```python
+>>> from arras import Model
+>>> m = Model()
+>>> m.read_glm("""
+... class meter { double power[kW]; enumeration {OFF=0, ON=1} status; }
+... object meter { name m1; power 1.5 MW; }
+... """)
+>>> m.get_property("m1", "power")
+'1500.0 kW'
+>>> m.add_object("meter", "m2", status="ON", parent="m1")
+'m2'
+>>> m.find("^m")
+['m1', 'm2']
+>>> m.write_json("model.json")  # doctest: +SKIP
+```
+
+### Modules
+
+Module classes come from JSON that gridlabd writes (`gridlabd -o FILE.json` or `gridlabd --modhelp=json MODULE`), read with `Model.load_classes()` or `Model.read_json()`. See the [`arras.model` documentation](https://arras-energy.github.io/arras/arras/model.html) for the value checks, the GLM directives supported, and the differences from gridlabd.
+
+`arras.Module` holds a GridLAB-D module: its version, the classes it registers, and the solvers that keep the simulation clock synchronized. Users attach Python callables to the hooks that gridlabd modules export (`on_sync`, `clock_update`, the deltamode functions, ...) and run the dispatchers, which call every loaded module in load order and combine the results as the gridlabd core does:
+
+```python
+>>> from arras import Module
+>>> tape = Module("tape", sync=lambda t: t + 3600)
+>>> recorder = tape.register_class("recorder", passconfig="BOTTOMUP")
+>>> powerflow = Module("powerflow", sync=lambda t: -(t + 60))
+>>> Module.syncall(946684800)
+-946684860
+```
+
+A negative time is a soft event; the earliest time by absolute value is kept. Class heartbeat solvers (`set_heartbeat()`) and the core's internal items (random variables, schedules, loadshapes, transforms, and enduses, added with `Module.add_internal()`) are combined the same way by `Module.internalsyncall()`, which gridlabd runs before each set of object passes. See the [`arras.module` documentation](https://arras-energy.github.io/arras/arras/module.html) for each solver's arguments and the dispatchers' rules.
+
+### Runner
+
+`arras.Runner` solves the quasi-steady time series of a model in Python, as the gridlabd core main loop does, without running `gridlabd`. The `arras --run` command uses it: `arras --run -D NAME=VALUE model.glm -o result.json`, or `arras --run PROJECT` for the active model of a project that is ready to run. Objects get their behavior from GLM event handlers such as `on_sync "python:module.function";`, a Python function called as `function(name, t)` that returns the time of the object's next event. Modules get theirs from the solvers attached to `arras.Module` and from the `on_init(t)` ... `on_term(t)` functions of a Python module `NAME.py` that the model loads with `module NAME;`; internal items and class heartbeats are synchronized at each time, as gridlabd does. Users run a simulation in the foreground, or in a background thread with a progress callback that takes any of the optional arguments `timestamp`, `percent`, `stdout`, and `stderr`:
+
+```python
+>>> from arras import Runner
+>>> done = []
+>>> r = Runner("model.glm", background=True, progress=lambda percent: done.append(percent))  # doctest: +SKIP
+>>> r.running  # doctest: +SKIP
+True
+>>> r.wait()  # doctest: +SKIP
+0
+>>> done[-1]  # doctest: +SKIP
+100.0
+```
+
+See the [`arras.runner` documentation](https://arras-energy.github.io/arras/arras/runner.html) for the command line options, the synchronization passes, the handler rules, and the differences from gridlabd.
 
 ## Testing
 
