@@ -66,6 +66,14 @@ def test_pages(client):
     assert b"planned" in client.get("/run/").data
     assert b"not found" in client.get("/data/?project=none").data
 
+def test_start_screen(client):
+    # the start screen is in the page itself, so it shows before app.js runs (decision 16.25)
+    page = client.get("/").data
+    assert b'id="splash"' in page and b'id="splash-status"' in page
+    assert b"Copyright &copy; 2026 Arras" in page and b"MIT License" in page
+    script = client.get("/static/app.js").data
+    assert b"const SPLASH_MIN = 3000;" in script
+
 def test_guards(client):
     assert client.post("/api/projects/new", json={"name": "a"}).status_code == 403
     res = client.post("/api/projects/new", data="name=a", headers={**HEADERS,

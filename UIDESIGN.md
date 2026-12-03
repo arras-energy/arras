@@ -28,4 +28,6 @@ The UI is based on the `eudoxys/ppedit` package with the following changes:
 
 12. The `Settings` page shows the global variables by module, one tab each, with an `arras` tab for the globals that every project has.
 
-The implementation is described in `DESIGN.md` decisions 16.14 to 16.22, and the page protocol between the Arras Energy page and the module editors in the `arras.editor` documentation.
+13. During the initial load of the web app, a starting message shows the copyright, the license, and the initialization progress for at least 3 seconds.
+
+The implementation is described in `DESIGN.md` decisions 16.14 to 16.22 and 16.25, and the page protocol between the Arras Energy page and the module editors in the `arras.editor` documentation.
