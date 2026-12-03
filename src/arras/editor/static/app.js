@@ -179,8 +179,57 @@ async function closeSplash() {
   const wait = SPLASH_MIN - performance.now();  // performance.now() counts from the start of the page load
   if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
   splashOpen = false;
+  hideSplash();
+}
+
+function hideSplash() {
+  const el = $("#splash");
   el.classList.add("closing");
-  setTimeout(() => el.remove(), 450);
+  setTimeout(() => { el.hidden = true; el.classList.remove("closing", "about"); }, 450);
+}
+
+// About box (16.26): the brand shows the start screen again, without the
+// progress, with a table of the loaded modules (those of the open project, or
+// every installed module when no project is open) and the version, copyright,
+// and license of arras and of each module's distribution (GET /api/about).
+// Close, Escape, or a click outside it closes it.
+async function openAbout() {
+  if (splashOpen) return;
+  const el = $("#splash"), box = $("#splash-about");
+  closeMenus();
+  box.replaceChildren(h("p", { class: "caption" }, "Reading the modules…"));
+  box.hidden = false;
+  $(".splash-buttons", el).hidden = false;
+  el.classList.remove("closing", "error", "done");
+  el.classList.add("about");
+  el.hidden = false;
+  $("#splash-close").focus();
+  let data;
+  try {
+    data = await api(`/api/about${S.project ? `?project=${enc(S.project.name)}` : ""}`);
+  } catch (err) {
+    box.replaceChildren(h("p", { class: "caption" }, `Modules not read: ${err.message}`));
+    return;
+  }
+  const cell = (v, cls = "") => v ? h("td", { class: cls }, v) : h("td", { class: "none" }, "–");
+  const row = (name, a, extra) => h("tr", {},
+    h("td", {}, a.homepage ? h("a", { href: a.homepage, target: "_blank", rel: "noopener" }, name) : name, extra ? ` (${extra})` : ""),
+    cell(a.distribution, "mono"), cell(a.version, "mono"), cell(a.license), cell(a.copyright));
+  const rows = [row("arras", data.application, "core")].concat(data.modules.map(m =>
+    row(m.module, m, m.installed ? (m.editor ? `editor: ${m.editor}` : "") : "not installed")));
+  box.replaceChildren(
+    h("p", { class: "caption" }, data.project
+      ? `Modules of project ${data.project} (${data.modules.length})`
+      : `Installed modules (${data.modules.length}); no project is open`),
+    h("table", {}, h("thead", {}, h("tr", {}, ...["Module", "Distribution", "Version", "License", "Copyright"].map(t => h("th", {}, t)))),
+      h("tbody", {}, ...rows)));
+}
+
+function closeAbout() {
+  const el = $("#splash");
+  if (splashOpen || el.hidden || !el.classList.contains("about")) return;
+  hideSplash();
+  $(".brand").focus();
 }
 
 // Solver progress: started when a solver is clicked or the module reports it
@@ -1448,14 +1497,17 @@ async function start() {
     if (!e.target.closest(".dropdown")) closeMenus();
   });
   $("#exit-btn").onclick = exitServer;
-  // the brand opens no project without a history entry (Exit closes only a tab with one, 16.22)
-  $(".brand").onclick = (e) => { e.preventDefault(); go(""); };
+  // the brand shows the About box (16.26)
+  $(".brand").onclick = (e) => { e.preventDefault(); openAbout(); };
+  $("#splash-close").onclick = closeAbout;
+  $("#splash").addEventListener("click", (e) => { if (e.target.id === "splash") closeAbout(); });
   $("#undo-btn").onclick = () => post(activeFrame(), { type: "undo" });
   $("#redo-btn").onclick = () => post(activeFrame(), { type: "redo" });
   const name = $("#project-name");
   name.addEventListener("change", () => renameProject(name.value));
   name.addEventListener("keydown", (e) => { if (e.key === "Enter") name.blur(); if (e.key === "Escape") { name.value = S.project ? S.project.name : ""; name.blur(); } });
   document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("#splash").hidden) return closeAbout();
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.key.toLowerCase() === "s" && S.project) { e.preventDefault(); guarded(saveAll); }
     const inField = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName);

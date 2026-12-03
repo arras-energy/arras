@@ -30,4 +30,6 @@ The UI is based on the `eudoxys/ppedit` package with the following changes:
 
 13. During the initial load of the web app, a starting message shows the copyright, the license, and the initialization progress for at least 3 seconds.
 
-The implementation is described in `DESIGN.md` decisions 16.14 to 16.22 and 16.25, and the page protocol between the Arras Energy page and the module editors in the `arras.editor` documentation.
+14. Clicking the `Arras Energy` brand in the upper left corner shows the same message, with a table of all the loaded modules and their copyright, version, and license information.
+
+The implementation is described in `DESIGN.md` decisions 16.14 to 16.22, 16.25, and 16.26, and the page protocol between the Arras Energy page and the module editors in the `arras.editor` documentation.
