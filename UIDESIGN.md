@@ -32,4 +32,8 @@ The UI is based on the `eudoxys/ppedit` package with the following changes:
 
 14. Clicking the `Arras Energy` brand in the upper left corner shows the same message, with a table of all the loaded modules and their copyright, version, and license information.
 
-The implementation is described in `DESIGN.md` decisions 16.14 to 16.22, 16.25, and 16.26, and the page protocol between the Arras Energy page and the module editors in the `arras.editor` documentation.
+## Request (maintainer, 2026-12-03, #125)
+
+15. Projects, model and data files, and modules can come from URLs: the `Project` tab has `Download…` (a project from an archive, a GitHub repository or folder, or a model), the files section has `Import URL…` next to `Upload…`, and the `Install module` dialog takes an optional URL to install the module from.
+
+The implementation is described in `DESIGN.md` decisions 16.14 to 16.22 and 16.25 to 16.28, and the page protocol between the Arras Energy page and the module editors in the `arras.editor` documentation.

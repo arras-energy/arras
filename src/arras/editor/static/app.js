@@ -583,6 +583,25 @@ function newProject() {
   });
 }
 
+// Download a project from a URL (decision 16.27): an archive, a GitHub
+// repository or folder, or one .glm or .json model
+function downloadProject() {
+  if (S.meta && S.meta.urls === false) return toast("URL access is turned off (ARRAS_URL_ACCESS)", true);
+  dialog("Download a project", [
+    h("p", { class: "muted" }, "Creates a project from a zip or tar archive, a GitHub repository or one of its folders (github.com/OWNER/REPO/tree/BRANCH/FOLDER), or a single .glm or .json model."),
+    h("label", {}, "URL", h("input", { name: "url", type: "url", required: true, placeholder: "https://", autocomplete: "off" })),
+    h("label", {}, "Project name (optional: made from the URL)", h("input", { name: "name", pattern: "[A-Za-z0-9][A-Za-z0-9_.\\-]{0,63}", autocomplete: "off" })),
+  ], "Download", async (v) => {
+    progress(`Downloading ${v.url}…`);
+    let data;
+    try { data = await api("/api/projects/download", v); }
+    catch (err) { progress(`Download failed: ${err.message}`, { status: "error" }); throw err; }
+    progress(`Downloaded project ${data.name}`, { status: "done" });
+    await loadProjects();
+    await go(data.name);
+  });
+}
+
 // Every open module editor of the project saves its model; true when all saved
 async function saveAll() {
   const frames = projectFrames().filter(f => f.ready && f.embeds);
@@ -683,6 +702,21 @@ async function upload(files) {
   }
 }
 
+// Download a file from a URL into the open folder (decision 16.28)
+function importUrl() {
+  if (S.meta && S.meta.urls === false) return toast("URL access is turned off (ARRAS_URL_ACCESS)", true);
+  const folder = S.folder;
+  dialog(`Import a file from a URL into ${folder}/`, [
+    h("label", {}, "URL", h("input", { name: "url", type: "url", required: true, placeholder: "https://", autocomplete: "off" })),
+    h("label", {}, "File name (optional: the URL's file name)", h("input", { name: "file", pattern: "[A-Za-z0-9][A-Za-z0-9_.\\-]{0,63}", autocomplete: "off" })),
+    h("label", { class: "check" }, h("input", { name: "overwrite", type: "checkbox", value: "1" }), " Replace a file with the same name"),
+  ], "Import", async (v) => {
+    toast(`Downloading ${v.url}…`);
+    setProject(await api(projectApi("/import"), { folder, url: v.url, file: v.file || "", overwrite: !!v.overwrite }));
+    toast(`Imported ${v.file || v.url.split(/[?#]/)[0].split("/").pop()} into ${folder}/`);
+  });
+}
+
 function newModel() {
   const editors = ((S.meta && S.meta.editors) || []).filter((e) => (e.new_formats || []).length);
   const starts = [h("option", { value: "|glm" }, "Empty GLM model")];
@@ -752,9 +786,11 @@ function installModuleDialog() {
       ? "Adds the module to the project. When no installed distribution provides it, arras-NAME is installed from github.com/arras-energy with pip, as arras does when a model loads the module."
       : "Adds the module to the project. Module installs are turned off, so the module must already be installed."),
     h("label", {}, "Module name (e.g. pypower)", h("input", { name: "module", required: true, pattern: "[A-Za-z_][A-Za-z0-9_]*", autocomplete: "off" })),
+    S.meta.installs && S.meta.urls !== false ? h("label", {}, "Install from URL (optional: a git repository, github.com/OWNER/REPO/tree/BRANCH, an archive, or a wheel)",
+      h("input", { name: "url", placeholder: "https://", autocomplete: "off" })) : null,
   ], "Install", async (v) => {
-    toast(`Installing module ${v.module}…`);
-    const data = await api(projectApi("/modules/add"), { module: v.module });
+    toast(`Installing module ${v.module}${v.url ? ` from ${v.url}` : ""}…`);
+    const data = await api(projectApi("/modules/add"), { module: v.module, url: v.url || "" });
     S.meta = await api("/api/meta");
     setProject(data);
     toast(`Module ${v.module} added to ${data.name}`);
@@ -980,6 +1016,7 @@ function projectActions() {
   const projects = S.projects.filter(x => !p || x.name !== p.name);
   return h("div", { class: "project-actions" },
     h("button", { class: "primary", onclick: newProject, title: "Create a project in the projects folder" }, "New"),
+    h("button", { onclick: downloadProject, disabled: S.meta && S.meta.urls === false, title: "Create a project from a URL: an archive, a GitHub repository or folder, or a model" }, "Download…"),
     h("div", { class: "menu" },
       h("button", { "data-menu": "open-menu", title: "Open a project of the projects folder" }, "Open ▾"),
       h("div", { id: "open-menu", class: "dropdown left", role: "menu" },
@@ -1092,7 +1129,8 @@ function filesSection() {
     h("div", { class: "folder-bar" },
       h("span", { class: "hint" }, folders[S.folder], isModel ? " — the checked model is the active model" : "", " — drop files here to upload"),
       isModel ? h("button", { class: "small", onclick: newModel }, "New model") : null,
-      h("button", { class: "small", onclick: () => input.click() }, "Upload…"), input),
+      h("button", { class: "small", onclick: () => input.click() }, "Upload…"), input,
+      h("button", { class: "small", onclick: importUrl, disabled: S.meta.urls === false, title: `Download a file from a URL into ${S.folder}/` }, "Import URL…")),
     files.length ?
       h("table", { class: "files" },
         h("thead", {}, h("tr", {}, isModel ? h("th", { title: "Active model" }, "Active") : null, h("th", {}, "File"), h("th", { style: "text-align:right" }, "Size"), h("th", {}, "Modified"), h("th", {}, ""))),
