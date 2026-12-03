@@ -22,7 +22,9 @@ editors open only in the page: `arras` does not open a file on its own
 Options
 -------
 
-  - `-P|--project PROJECT`: project to open (must exist)
+  - `-P|--project PROJECT`: project to open (must exist), or the `http` or
+    `https` URL of a project to download into the projects folder and open
+    (`arras.editor.project.Workspace.download()`)
 
   - `-r|--root ROOT`: projects folder (default `~/arras-projects`, or the
     `ARRAS_PROJECTS` environment variable); ignored when a running server
@@ -54,11 +56,13 @@ The page follows `UIDESIGN.md` (decisions 16.14 to 16.22):
   - The tab bar holds *Project*, then the tabs that the active module
     editor exports, then *Results*, *Issues*, *Agent*, and *Settings*.
 
-  - The *Project* tab holds *New*, *Open*, *Save* (every open module
-    editor saves its model), and *Save as* (the project is copied under a
-    new name), the project description, its files by folder with the
-    active model, and the module manager (add and remove the project's
-    modules).
+  - The *Project* tab holds *New*, *Download…* (a project from a URL:
+    an archive, a GitHub repository or folder, or a model; 16.27), *Open*,
+    *Save* (every open module editor saves its model), and *Save as* (the
+    project is copied under a new name), the project description, its
+    files by folder with the active model (*Upload…* and *Import URL…*
+    add files, 16.28), and the module manager (add and remove the
+    project's modules; a module can be installed from a URL, 16.28).
 
   - *Results* and *Issues* show what the active module editor sends after
     it loads, saves, or solves the model; *Agent* shows the module
@@ -457,7 +461,7 @@ def editors() -> dict[str, Editor]:
             _logger.warning("%s", err)
     return dict(sorted(result.items()))
 
-_MODULE = re.compile(r"(?:^|(?<=[;{}]))\s*module\s+([A-Za-z_]\w*)\s*[;{]", re.MULTILINE)
+_MODULE = re.compile(r'(?:^|(?<=[;{}]))\s*module\s+([A-Za-z_]\w*)\s*(?:@\s*"[^"\n]*"\s*)?[;{]', re.MULTILINE)
 _OBJECT = re.compile(r"(?:^|(?<=[;{}]))\s*object\s+([A-Za-z_]\w*)\.[A-Za-z_]\w*", re.MULTILINE)
 _COMMENT = re.compile(r'("(?:\\.|[^"\\])*")|//[^\n]*')
 

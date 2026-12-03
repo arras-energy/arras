@@ -18,13 +18,14 @@ Syntax
 ------
 
     from arras.model import Model
-    m = Model([file], [globals], [strict])   # empty model, or read FILE.glm / FILE.json
+    m = Model([file], [globals], [strict])   # empty model, or read FILE.glm / FILE.json (or a URL of one)
     m.read(file)                             # read more GLM or JSON into the model
     m.write(file)                            # write FILE.glm or FILE.json
 
 Arguments
 ---------
-- `file`: name of a `.glm` or `.json` file to read (default `None`)
+- `file`: name of a `.glm` or `.json` file to read, or its `http` or
+  `https` URL (`arras.urls`; default `None`)
 - `globals`: `arras.globals.Globals` object holding the global variables
   (default is a new `Globals()`)
 - `strict`: refuse property values that fail validation; when `False`, a
@@ -221,6 +222,15 @@ Caveats
   `#start`, and `#include (COMMAND)` run code, and `#include [URL]`,
   `#wget`, and `#curl` download files, as they do in gridlabd. Do not
   read untrusted GLM files.
+- Models, included files, and modules can be read from `http` and
+  `https` URLs (`arras.urls`): `read()`, `read_glm()`, `read_json()`,
+  and `Model(file)` read a URL of a `.glm` or `.json` file; `#include
+  "URL"` reads a URL; a relative `#include "NAME"` in GLM read from a URL
+  reads `NAME` relative to that URL first, then from the include folders;
+  and `module NAME @ "URL";` installs a module that is not installed from
+  the URL (`load_module()`, `install_module()`). A URL in a directive must
+  be in double quotes, since `//` starts a comment outside them. Set
+  `ARRAS_URL_ACCESS=0` to turn URL access off.
 
 Differences from gridlabd (as of gridlabd master 076e78a, 2026-08-16)
 -----------------------------------------------------------------
@@ -252,6 +262,17 @@ Differences from gridlabd (as of gridlabd master 076e78a, 2026-08-16)
     a `#done` there is ignored. A malformed `using(...)` item, a nested
     `#for`, or a `#for` without `#done` raises `ModelError`; gridlabd
     reports some of these and goes on.
+11. Models are read from URLs (`read()`, `read_glm()`, `read_json()`),
+    `#include "URL"` reads a URL, and a relative `#include` in GLM read
+    from a URL is read relative to that URL; gridlabd reads URLs only in
+    `#include [URL]`, `#wget`, and `#curl`.
+12. `module NAME @ "URL";` loads a module from a URL (`load_module()`);
+    gridlabd has no such syntax. `write_glm()` writes it, and
+    `write_json()` writes the URL as the module's `url`.
+13. In a macro line, `//` starts a comment only after whitespace, as in
+    gridlabd's `buffer_read_alt()`; outside double quotes in other lines,
+    any `//` starts a comment. gridlabd ends other lines at any `//`, also
+    inside double quotes.
 
 References
 ----------
@@ -278,10 +299,11 @@ import datetime
 import importlib
 import importlib.metadata
 import subprocess
-import urllib.request
+import urllib.parse
 from typing import Any, Callable, Iterable
 
 import arras.folders
+import arras.urls
 from arras.exceptions import ArrasException
 from arras.globals import Globals, GlobalsError, TS_NEVER
 from arras.oclass import Class, ClassError, Property, PROPERTY_TYPES, FLAGS, ACCESS, EVENTS
@@ -397,21 +419,65 @@ def module_entry_point(name:str) -> Callable|None:
         return loader
     return None
 
-def install_module(name:str) -> bool:
+def module_requirement(name:str, url:str) -> str:
+    """The `pip` requirement that installs the distribution `arras-NAME` of
+    module `name` from `url`
+
+    A `git+` URL is used as given. A GitHub repository URL
+    (`https://github.com/OWNER/REPO`, `.../tree/REF[/PATH]`) becomes
+    `git+https://github.com/OWNER/REPO[@REF][#subdirectory=PATH]`. An
+    archive or wheel URL (`.zip`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.whl`) is
+    used as given. Any other URL is taken to be a git repository (`git+URL`).
+
+    Examples
+    --------
+
+        >>> module_requirement("tape", "https://github.com/arras-energy/arras-tape/tree/develop")
+        'arras-tape @ git+https://github.com/arras-energy/arras-tape@develop'
+        >>> module_requirement("tape", "https://example.com/arras_tape-1.0-py3-none-any.whl")
+        'arras-tape @ https://example.com/arras_tape-1.0-py3-none-any.whl'
+
+    Exceptions
+    ----------
+    - `ModelError`: `url` is not an `http`, `https`, or `git+` URL
+    """
+    url = url.strip()
+    if url.startswith("git+"):
+        if not arras.urls.is_url(url[4:]):
+            raise ModelError(f"module '{name}': '{url}' is not a git+http or git+https URL")
+        return f"arras-{name} @ {url}"
+    if not arras.urls.is_url(url):
+        raise ModelError(f"module '{name}': '{url}' is not an http, https, or git+ URL")
+    github = arras.urls.github_archive(url)
+    if github is not None:
+        repo = github[0].rsplit("/archive/", 1)[0]
+        ref = github[0].rsplit("/", 1)[-1][:-len(".zip")]
+        spec = f"git+{repo}" + ("" if ref == "HEAD" else f"@{ref}")
+        return f"arras-{name} @ {spec}" + (f"#subdirectory={github[1]}" if github[1] else "")
+    if arras.urls.extension(url) in (".zip", ".tar.gz", ".tgz", ".tar.bz2", ".whl"):
+        return f"arras-{name} @ {url}"
+    return f"arras-{name} @ git+{url}"
+
+def install_module(name:str, url:str|None=None) -> bool:
     """Install the distribution `arras-NAME` that provides module `name`
 
-    Looks for the repository `MODULE_REPOSITORY` (with `{name}` replaced by
-    `name`) with `git ls-remote`, and when it is found, installs it into
-    the running Python with `pip install "arras-NAME @ git+URL"`. Only
+    Without `url`, looks for the repository `MODULE_REPOSITORY` (with
+    `{name}` replaced by `name`) with `git ls-remote`, and when it is
+    found, installs it into the running Python with
+    `pip install "arras-NAME @ git+URL"`. With `url` (GLM
+    `module NAME @ "URL";`), installs the requirement that
+    `module_requirement()` makes of it without looking first. Only
     module names made of letters, digits, and `_`, not starting with a
-    digit, are looked for. Each name is looked for once per process: later
-    calls return the first result (or raise the first error again). An
-    `arras` that is already installed satisfies the distribution's
-    dependency on `arras`, so `pip` does not replace it.
+    digit, are looked for. Each name (and URL) is looked for once per
+    process: later calls return the first result (or raise the first error
+    again). An `arras` that is already installed satisfies the
+    distribution's dependency on `arras`, so `pip` does not replace it.
 
     Arguments
     ---------
     - `name`: module name
+    - `url`: where to install the distribution from (default: the
+      repository `MODULE_REPOSITORY`)
 
     Returns
     -------
@@ -422,18 +488,27 @@ def install_module(name:str) -> bool:
 
     Exceptions
     ----------
-    - `ModelError`: the repository was found but `pip` failed
+    - `ModelError`: the repository was found (or `url` was given) but
+      `pip` failed, `url` is not a URL that `module_requirement()`
+      accepts, or URL access is turned off (`arras.urls.URL_ACCESS`) and
+      `url` was given
     """
-    if name in _installs:
-        result = _installs[name]
+    key = name if url is None else f"{name} @ {url}"
+    if key in _installs:
+        result = _installs[key]
         if isinstance(result, str):
             raise ModelError(result)
         return result
     if os.environ.get(MODULE_INSTALL, "").strip().lower() in ("0", "no", "false", "off") \
             or _MODULE_NAME.fullmatch(name) is None:
         return False
-    url = os.environ.get("ARRAS_MODULE_REPOSITORY", MODULE_REPOSITORY).replace("{name}", name)
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    if url is not None:
+        requirement = module_requirement(name, url)
+        if not arras.urls.enabled():
+            raise ModelError(f"module '{name}': cannot install arras-{name} from {url}: URL access is turned off ({arras.urls.URL_ACCESS})")
+        return _pip_install(name, key, url, requirement, env)
+    url = os.environ.get("ARRAS_MODULE_REPOSITORY", MODULE_REPOSITORY).replace("{name}", name)
     try:
         found = subprocess.run(["git", "ls-remote", "--exit-code", url, "HEAD"], env=env,
             capture_output=True, text=True, timeout=MODULE_SEARCH_TIMEOUT, check=False).returncode == 0
@@ -444,20 +519,25 @@ def install_module(name:str) -> bool:
         _logger.debug("module '%s': no repository %s", name, url)
         _installs[name] = False
         return False
+    return _pip_install(name, key, url, f"arras-{name} @ git+{url}", env)
+
+def _pip_install(name:str, key:str, url:str, requirement:str, env:dict) -> bool:
+    """Install `requirement` with `pip` for `install_module()`"""
+    # pylint: disable=too-many-arguments,too-many-positional-arguments
     _logger.warning("module '%s' is not installed; installing arras-%s from %s", name, name, url)
     try:
         result = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet",
-            f"arras-{name} @ git+{url}"], env=env, capture_output=True, text=True,
+            requirement], env=env, capture_output=True, text=True,
             timeout=MODULE_INSTALL_TIMEOUT, check=False)
         error = None if result.returncode == 0 else \
             ((result.stderr.strip().splitlines() or ["pip failed"])[-1])
     except (OSError, subprocess.TimeoutExpired) as err:
         error = f"{type(err).__name__}: {err}"
     if error is not None:
-        _installs[name] = f"module '{name}': cannot install arras-{name} from {url}: {error}"
-        raise ModelError(_installs[name])
+        _installs[key] = f"module '{name}': cannot install arras-{name} from {url}: {error}"
+        raise ModelError(_installs[key])
     importlib.invalidate_caches()
-    _installs[name] = True
+    _installs[key] = True
     return True
 
 def _fmt(value:float) -> str:
@@ -559,6 +639,25 @@ class _Scanner:
         while self.pos < len(self.text) and not self.text[self.pos].isspace() and self.text[self.pos] not in "{};":
             self.pos += 1
         return self.text[start:self.pos]
+
+    def quoted(self) -> str:
+        """Consume a `"..."` string (a backslash keeps the next character);
+        returns the text inside"""
+        self.expect('"', "to open string")
+        chars = []
+        while self.pos < len(self.text):
+            char = self.text[self.pos]
+            self.pos += 1
+            if char == "\\" and self.pos < len(self.text):
+                chars.append(self.text[self.pos])
+                self.pos += 1
+            elif char == '"':
+                return "".join(chars)
+            elif char == "\n":
+                break
+            else:
+                chars.append(char)
+        raise self.error("missing '\"' to close string")
 
     def block(self) -> str:
         """Consume a `{...}` block with nested braces; returns the text inside"""
@@ -672,8 +771,10 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
     module that has no registered classes; returns gridlabd JSON (a dict or
     a file name) for `load_classes()`, or `None`"""
 
-    module_installer: Callable[[str],bool]|None = install_module
-    """Function called as `module_installer(name)` when a model loads a
+    module_installer: Callable[...,bool]|None = install_module
+    """Function called as `module_installer(name)`, or
+    `module_installer(name, url)` for a module loaded from a URL that is
+    not a `.py` file (GLM `module NAME @ "URL";`), when a model loads a
     module that no installed distribution provides and that has no
     registered classes; returns `True` when it installed a distribution
     that provides the module (default `install_module()`, which installs
@@ -696,8 +797,9 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
         """
         self.globals = Globals() if globals is None else globals
         """Global variables"""
-        self.modules: dict[str,dict[str,int]] = {}
-        """Loaded modules"""
+        self.modules: dict[str,dict[str,Any]] = {}
+        """Loaded modules: `major`, `minor`, and, for a module loaded from
+        a URL, `url` and (for a `.py` URL) `file`, its local copy"""
         self.classes: dict[str,Class] = {}
         """Classes used by the model"""
         self.schedules: dict[str,str] = {}
@@ -762,8 +864,8 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
                 self.modules[oclass.module] = {"major": 0, "minor": 0}
             oclass = oclass.parent
 
-    def load_module(self, name:str, major:int|None=None, minor:int|None=None) -> None:
-        """Load a module, as GLM `module NAME;` does
+    def load_module(self, name:str, major:int|None=None, minor:int|None=None, url:str|None=None) -> None: # pylint: disable=too-many-branches
+        """Load a module, as GLM `module NAME;` (or `module NAME @ "URL";`) does
 
         When an installed package provides the module as an `arras.modules`
         entry point (see `MODULE_ENTRY_POINTS`), the entry point is called
@@ -777,29 +879,53 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
         `Model.module_loader` is set, its result is passed to
         `load_classes()`.
 
+        A module loaded with a `url` keeps it in `modules[name]["url"]`,
+        and `write_glm()` and `write_json()` write it. The URL is used only
+        when no installed distribution provides the module and no classes
+        are registered for it, in place of the default search: a URL of a
+        `.py` file is downloaded (`arras.urls.localfile()`) as the Python
+        module file `NAME.py` that `arras.runner.Runner` loads (its path is
+        `modules[name]["file"]`); any other URL is passed to
+        `Model.module_installer` (`install_module()` installs it with
+        `pip`, see `module_requirement()`).
+
         Arguments
         ---------
         - `name`: module name
         - `major`, `minor`: module version
+        - `url`: where the module comes from when it is not installed: an
+          `http` or `https` URL, or a `git+` URL
 
         Exceptions
         ----------
         - `ModelError`: the module's entry point cannot be loaded or fails,
-          the module's distribution cannot be installed, or the installed
-          distribution does not provide the module
+          the module's distribution cannot be installed, the installed
+          distribution does not provide the module, `url` is not a URL,
+          or a `.py` URL cannot be downloaded
         """
         info = self.modules.setdefault(name, {"major": 0, "minor": 0})
         if major is not None:
             info["major"] = int(major)
         if minor is not None:
             info["minor"] = int(minor)
+        if url is not None:
+            url = str(url).strip()
+            if not arras.urls.is_url(url[4:] if url.startswith("git+") else url):
+                raise ModelError(f"module '{name}': '{url}' is not an http, https, or git+ URL")
+            info["url"] = url
+        url = info.get("url")
         loader = module_entry_point(name)
-        if loader is None and Model.module_installer is not None \
-                and not any(oclass.module == name for oclass in Class.registry) \
-                and Model.module_installer(name): # pylint: disable=not-callable
-            loader = module_entry_point(name)
-            if loader is None:
-                raise ModelError(f"module '{name}': the distribution installed for it has no '{MODULE_ENTRY_POINTS}' entry point named '{name}'")
+        if loader is None and not any(oclass.module == name for oclass in Class.registry):
+            if url is not None and not url.startswith("git+") and arras.urls.extension(url) == ".py":
+                try:
+                    info["file"] = arras.urls.localfile(url, f"{name}.py")
+                except arras.urls.UrlError as err:
+                    raise ModelError(f"module '{name}': {err}") from err
+            elif Model.module_installer is not None \
+                    and (Model.module_installer(name) if url is None else Model.module_installer(name, url)): # pylint: disable=not-callable
+                loader = module_entry_point(name)
+                if loader is None:
+                    raise ModelError(f"module '{name}': the distribution installed for it has no '{MODULE_ENTRY_POINTS}' entry point named '{name}'")
         if loader is not None:
             try:
                 loader(self)
@@ -838,7 +964,7 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
         """
         data = self._json_data(data)
         for name, info in data.get("modules", {}).items():
-            self.load_module(name, info.get("major"), info.get("minor"))
+            self.load_module(name, info.get("major"), info.get("minor"), info.get("url"))
         specs = []
         for key, info in data.get("classes", {}).items():
             module = info.get("module")
@@ -1447,14 +1573,14 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
     # Files
     #
     def read(self, file:str) -> None:
-        """Read a `.glm` or `.json` file into the model
+        """Read a `.glm` or `.json` file, or a URL of one, into the model
 
         Exceptions
         ----------
         - `ModelError`: the file type is not supported or the file is not
           valid (see `read_glm()` and `read_json()`)
         """
-        ext = os.path.splitext(file)[1].lower()
+        ext = arras.urls.extension(file) if arras.urls.is_url(file) else os.path.splitext(file)[1].lower()
         if ext == ".glm":
             self.read_glm(file)
         elif ext == ".json":
@@ -1486,10 +1612,12 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
             try:
                 if data.lstrip().startswith("{"):
                     data = json.loads(data)
+                elif arras.urls.is_url(data):
+                    data = json.loads(arras.urls.fetch_text(data))
                 else:
                     with open(data, "r", encoding="utf-8") as fh:
                         data = json.load(fh)
-            except (OSError, json.JSONDecodeError) as err:
+            except (OSError, json.JSONDecodeError, arras.urls.UrlError) as err:
                 raise ModelError(f"unable to read JSON ({err})") from err
         if not isinstance(data, dict) or data.get("application") != "gridlabd":
             raise ModelError("JSON data is not from gridlabd (no 'application': 'gridlabd')")
@@ -1505,7 +1633,7 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
 
         Arguments
         ---------
-        - `data`: JSON dict, JSON text, or JSON file name
+        - `data`: JSON dict, JSON text, JSON file name, or URL of a JSON file
 
         Exceptions
         ----------
@@ -1554,8 +1682,8 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
         defaults are left out.
         """
         data: dict[str,Any] = {"application": "gridlabd", "version": self._version()}
-        data["modules"] = {name: {"major": str(info["major"]), "minor": str(info["minor"])}
-            for name, info in self.modules.items()}
+        data["modules"] = {name: {"major": str(info["major"]), "minor": str(info["minor"]),
+            **({"url": info["url"]} if info.get("url") else {})} for name, info in self.modules.items()}
         data["header"] = {name: {"type": ptype, "access": "PROTECTED"} for name, ptype in HEADER.items()}
         data["classes"] = {oclass.name: _class_json(oclass) for oclass in self._class_order()}
         data["globals"] = self._globals_json()
@@ -1626,15 +1754,19 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
 
         Arguments
         ---------
-        - `source`: GLM file name, or GLM text (any string that contains a
-          newline or `{` is read as text)
+        - `source`: GLM file name, URL of a GLM file (`arras.urls.is_url()`),
+          or GLM text (any other string that contains a newline or `{` is
+          read as text)
 
         Exceptions
         ----------
         - `ModelError`: the file cannot be read, or the GLM is not valid or
           not supported (the message names the file and line)
         """
-        if "\n" in source or "{" in source:
+        if arras.urls.is_url(source):
+            filename = source.strip()
+            text = _fetch(filename, filename)
+        elif "\n" in source or "{" in source:
             text, filename = source, "(text)"
         else:
             filename = source
@@ -1806,7 +1938,7 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
         return None
 
     def _include(self, arg:str, filename:str, depth:int, where:str, stack:list) -> list:
-        # pylint: disable=too-many-arguments,too-many-positional-arguments
+        # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-branches
         term = arg.strip()
         match = re.match(r"using\(([^)]*)\)\s*(.*)$", term)
         if match:
@@ -1830,10 +1962,23 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
                 _logger.error("%s: %s", where, done.stderr.strip())
             return self._preprocess(done.stdout, f"({command})", depth+1, stack)
         name = term
+        system = len(name) >= 2 and name[0] + name[-1] == "<>"
         if len(name) >= 2 and name[0] + name[-1] in ('""', "<>"):
             name = name[1:-1]
+        if arras.urls.is_url(name):
+            return self._preprocess(_fetch(name, where), name.strip(), depth+1, stack)
+        failed = None
+        if arras.urls.is_url(filename) and not system and not os.path.isabs(name):
+            # the folder of the including file comes first, as for files
+            url = urllib.parse.urljoin(filename, name)
+            try:
+                return self._preprocess(_fetch(url, where), url, depth+1, stack)
+            except ModelError as err:
+                failed = err
         path = self._find_file(name, filename)
         if path is None or not os.path.isfile(path):
+            if failed is not None:
+                raise ModelError(f"{where}: #include file '{name}' is not found ({failed})")
             raise ModelError(f"{where}: #include file '{name}' is not found")
         return self._preprocess(self._read_file(path), path, depth+1, stack)
 
@@ -1891,9 +2036,8 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
                     if not file:
                         raise ModelError(f"{where}: unable to extract basename of URL '{url}'")
                 try:
-                    with open(file, "w", encoding="utf-8") as fh:
-                        fh.write(_fetch(url, where))
-                except OSError as err:
+                    arras.urls.download(url, file, overwrite=True)
+                except arras.urls.UrlError as err:
                     raise ModelError(f"{where}: unable to save URL '{url}' as '{file}' ({err})") from err
             elif macro == "output":
                 match = re.match(r'"([^"]+)"\s*(.*)$', arg)
@@ -1982,11 +2126,20 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
             except GlobalsError as err:
                 raise scanner.error(f"clock {key}: {err}", pos) from err
 
-    def _glm_module(self, scanner:_Scanner) -> None:
+    def _glm_module(self, scanner:_Scanner) -> None: # pylint: disable=too-many-branches
         name = scanner.word(re.compile(r"[A-Za-z_][\w]*(?:::[A-Za-z_]\w*)?"))
         if name is None:
             raise scanner.error("expected module name")
-        self.load_module(name)
+        url = None
+        if scanner.literal("@"):
+            pos = scanner.pos
+            url = _unquote(scanner.token()) if not scanner.peek('"') else scanner.quoted()
+            if not arras.urls.is_url(url[4:] if url.startswith("git+") else url):
+                raise scanner.error(f"module {name}: expected a URL in double quotes after '@'", pos)
+        try:
+            self.load_module(name, url=url)
+        except ModelError as err:
+            raise scanner.error(str(err)) from err
         if scanner.literal(";"):
             return
         scanner.expect("{", f"to open module {name} block")
@@ -2200,10 +2353,11 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
         out = ["// generated by arras.model\n"]
         out.append(self._glm_clock_text())
         out.append(self._glm_globals_text())
-        for name in self.modules:
+        for name, info in self.modules.items():
             items = [f"\t{key[len(name)+2:]} {_quote(self.globals.get(key))};\n"
                 for key in self.globals if key.startswith(f"{name}::") and self.globals.get(key) is not None]
-            out.append(f"module {name} {{\n{''.join(items)}}}\n" if items else f"module {name};\n")
+            head = f"module {name}" + (f" @ {_quote(info['url'])}" if info.get("url") else "")
+            out.append(f"{head} {{\n{''.join(items)}}}\n" if items else f"{head};\n")
         for oclass in self._class_order():
             out.append(_class_glm(oclass))
         for name, text in self.schedules.items():
@@ -2285,22 +2439,25 @@ def _event(key:str) -> bool:
     return key.startswith("on_") and key[3:] in EVENTS
 
 def _fetch(url:str, where:str) -> str:
-    """Download the text at `url` (for `#include [URL]`, `#wget`, and `#curl`)"""
+    """Download the text at `url` (GLM read from a URL, `#include [URL]`,
+    `#include "URL"`)"""
     try:
-        with urllib.request.urlopen(url, timeout=60) as response: # nosec: the GLM names the URL
-            return response.read().decode("utf-8")
-    except (OSError, ValueError, UnicodeDecodeError) as err:
+        return arras.urls.fetch_text(url)
+    except arras.urls.UrlError as err:
         raise ModelError(f"{where}: unable to download '{url}' ({err})") from err
 
 def _uncomment(line:str) -> str:
-    """Remove a `//` comment that is not inside double quotes"""
+    """Remove a `//` comment that is not inside double quotes; in a macro
+    line (starting with `#`), only a `//` after whitespace starts a comment,
+    as in gridlabd's `buffer_read_alt()`, so that URLs are kept"""
     if "//" not in line:
         return line
+    macro = line.lstrip().startswith("#")
     quote = False
     for index, char in enumerate(line):
         if char == '"' and (index == 0 or line[index-1] != "\\"):
             quote = not quote
-        elif not quote and line.startswith("//", index):
+        elif not quote and line.startswith("//", index) and (not macro or line[index-1].isspace()):
             return line[:index]
     return line
 

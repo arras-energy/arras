@@ -21,7 +21,7 @@ Arguments
 - `parts`: subfolder and file names under the user folder
 - `create`: create the folder `userdir(*parts)` names if it does not exist
 - `workdir`: working folder (default is the current working folder)
-- `name`: file name to find, relative to the folders searched
+- `name`: file name to find, relative to the folders searched, or a URL
 
 Description
 -----------
@@ -62,7 +62,11 @@ The functions are expected to satisfy:
    hides an installed file.
 4. `findfile(name, workdir)` returns the absolute path of the first file
    `name` in `search_path(workdir)`, or `None`. An absolute `name` is
-   returned when the file exists.
+   returned when the file exists. A `name` that is an `http` or `https`
+   URL returns the path of a local copy of the file
+   (`arras.urls.localfile()`), or `None` when it cannot be downloaded
+   (the reason is logged as a warning), so that the module packages that
+   find their data files with `findfile()` read URLs too.
 
 Examples
 --------
@@ -100,6 +104,8 @@ Differences from gridlabd (as of gridlabd master 076e78a, 2026-08-16)
    folder instead of the gridlabd install.
 2. `GLPATH` folders are searched after the working folder and the user
    `share` folder, and before the package folder.
+3. `findfile()` downloads a URL (`arras.urls`); gridlabd's `find_file()`
+   looks only in folders.
 
 References
 ----------
@@ -110,6 +116,10 @@ References
 
 import os
 import re
+import logging
+import importlib
+
+_logger = logging.getLogger(__file__)
 
 PACKAGEDIR = os.path.dirname(os.path.abspath(__file__))
 """Folder of the installed `arras` package"""
@@ -176,14 +186,23 @@ def findfile(name:str, workdir:str|None=None) -> str|None: # pylint: disable=red
 
     Arguments
     ---------
-    - `name`: file name, relative to the folders searched, or absolute
+    - `name`: file name, relative to the folders searched, or absolute, or
+      an `http` or `https` URL
     - `workdir`: working folder (default is the current working folder)
 
     Returns
     -------
-    - `str`: absolute path of the first file found
-    - `None`: the file is not found
+    - `str`: absolute path of the first file found, or of the local copy
+      of a URL (`arras.urls.localfile()`)
+    - `None`: the file is not found, or the URL cannot be downloaded
     """
+    urls = importlib.import_module("arras.urls") # imported here: arras.urls uses userdir()
+    if urls.is_url(name):
+        try:
+            return urls.localfile(name)
+        except urls.UrlError as err:
+            _logger.warning("%s", err)
+            return None
     if os.path.isabs(name):
         return name if os.path.isfile(name) else None
     for folder in search_path(workdir):

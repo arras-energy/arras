@@ -47,7 +47,7 @@ defined before a file name is set before the file is read.
 
 | Argument | Effect |
 | -------- | ------ |
-| `FILE.glm`, `FILE.json` | read the file into the model (`Model.read()`) |
+| `FILE.glm`, `FILE.json`, `URL` | read the file, or the `.glm` or `.json` file at an `http` or `https` URL, into the model (`Model.read()`) |
 | `-D NAME=VALUE`, `--define NAME=VALUE`, `--define=NAME=VALUE` | set a global variable |
 | `-o FILE`, `--output FILE`, `--output=FILE` | write the model to FILE (`.glm` or `.json`) when the run ends |
 | `-c`, `--check` | check the model (`Model.check()`) before the run; problems fail the load |
@@ -177,7 +177,10 @@ The module stays in the registry after the run. When the model loads
 from the repository `arras-energy/arras-NAME`, if it exists
 (`arras.model.install_module()`), and `NAME.py` is imported only if the
 installed package registers no solvers for the module; set
-`ARRAS_MODULE_INSTALL=0` to keep a local `NAME.py` in use.
+`ARRAS_MODULE_INSTALL=0` to keep a local `NAME.py` in use. A module
+loaded from the URL of a `.py` file (GLM `module NAME @ "URL";`) is
+imported from the local copy of that file
+(`arras.model.Model.load_module()`), before the folders are searched.
 
 Object handlers reach the model and the run through `Runner.current()`, e.g.
 `Runner.current().model.get_property(name, "x")`, and add output lines with
@@ -305,7 +308,8 @@ Differences from gridlabd (as of gridlabd master 076e78a, 2026-08-16)
    `clockupdate` result at or before the clock, stop the run; gridlabd
    would move its clock back.
 7. A Python module is found as `NAME.py` in `pythonpath` folders, the
-   working folder, or the user `lib` folder, and is used only when the module has no solvers in
+   working folder, or the user `lib` folder, or downloaded from the URL
+   that GLM `module NAME @ "URL";` gives, and is used only when the module has no solvers in
    `arras.module.Module.registry`.
 8. Soft events do not keep a run going when `stoptime` is `NEVER`: the
    `clockupdate` step posts a hard event only when a solver lowers the next
@@ -981,7 +985,9 @@ class Runner: # pylint: disable=too-many-instance-attributes
             module = Module.find(name)
             if module is not None and module.solvers:
                 continue
-            folder = next((x for x in folders if os.path.isfile(os.path.join(x, f"{name}.py"))), None)
+            path = self.model.modules[name].get("file") # a module loaded from a .py URL
+            folder = os.path.dirname(path) if path and os.path.isfile(path) else \
+                next((x for x in folders if os.path.isfile(os.path.join(x, f"{name}.py"))), None)
             if folder is None:
                 continue
             try:
