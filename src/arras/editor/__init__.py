@@ -246,7 +246,7 @@ A module editor:
     ...     title = "Tape editor"
     ...     def command(self, path, host, port, token):
     ...         return [sys.executable, "-m", "tape.editor", path, "--host", host,
-    ...             "--port", str(port), "--token", token]
+    ...             "--port", str(port), f"--token={token}"]   # one argument (see Editor.command())
     >>> TapeEditor().url("localhost", 8050, "abc")
     'http://localhost:8050/?token=abc'
     >>> TapeEditor().embed_url("localhost", 8050, "abc", "http://localhost:8070")
@@ -373,7 +373,11 @@ class Editor:
         - `path`: absolute path of the model file (may not exist yet)
         - `host`: interface to listen on
         - `port`: port to listen on
-        - `token`: token that every request must carry
+        - `token`: token that every request must carry; made by
+          `secrets.token_urlsafe()`, so it may start with `-` (about once in
+          64): pass it as one argument (`f"--token={token}"`), because a
+          parser such as `argparse` reads `"--token", "-abc"` as an option
+          that has no value
 
         Returns
         -------
