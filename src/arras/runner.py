@@ -72,12 +72,15 @@ expected to satisfy:
    modules, `LDERR` for a file that cannot be read or a failed check, `INIERR` for an
    initialization failure, `RUNERR` for a failure or stop during the run,
    and `IOERR` for an output file that cannot be written.
-2. Every object starts with `clock` set to `starttime`. Objects are
+2. Every object starts with `clock` set to `starttime`. The module
+   `preinit` solvers run first (`Module.preinitall()`), as gridlabd's
+   `module_initall()` runs before the objects. Objects are then
    initialized in creation order. An `on_init` handler that returns `False`
    fails the initialization; one that returns `2` is deferred and called
    again after the others, up to `init_max_defer` rounds, as
-   `init_by_deferral()` does. Then the module `init` solvers run
-   (`Module.initall()`); a false result fails the initialization.
+   `init_by_deferral()` does. Then the module `init` solvers, also named
+   `postinit`, run (`Module.postinitall()`). A false module result fails
+   the initialization.
 3. The clock starts at `starttime`. At each time (each iteration), the
    internal items and the heartbeats of the objects whose `heartbeat`
    header is greater than 0 are synchronized first
@@ -161,11 +164,15 @@ called through the `Module` dispatchers, in load order. For each module
 `NAME` that the model loads (GLM `module NAME;`) and that has no solvers in
 the registry, a Python file `NAME.py` in a `pythonpath` folder, the
 working folder, or the user `lib` folder (`arras.folders`) is imported, as gridlabd's `python_module_load()` does, and
-its functions `on_init(t)`, `on_precommit(t)`, `on_presync(t)`,
-`on_sync(t)`, `on_postsync(t)`, `on_commit(t)`, and `on_term(t)` become the
-solvers of `Module.load(NAME)`, with `t` the clock:
+its functions `on_preinit(t)`, `on_init(t)`, `on_postinit(t)`,
+`on_precommit(t)`, `on_presync(t)`, `on_sync(t)`, `on_postsync(t)`,
+`on_commit(t)`, and `on_term(t)` become the solvers of `Module.load(NAME)`,
+with `t` the clock:
 
-- `on_init` and `on_commit` return true or false;
+- `on_preinit` runs before the objects initialize, and `on_init` (or
+  `on_postinit`, which is used when a file has both) after them;
+- `on_preinit`, `on_init`, `on_postinit`, and `on_commit` return true or
+  false;
 - `on_precommit` returns a time, or `True` (no event) or `False` (failure);
 - the sync handlers return a time;
 - an exception, or a sync handler result that is not an integer, adds an
@@ -323,6 +330,11 @@ Differences from gridlabd (as of gridlabd master 076e78a, 2026-08-16)
    `module_precommitall()` as a truth value, so only 0 fails and times are
    discarded. A Python module's `on_precommit` may also return `True` (no
    event) or `False` (failure), which gridlabd reads as the times 1 and 0.
+10. Module `init` solvers, and the `on_init(t)` functions of Python
+    modules, run after the objects initialize; gridlabd's `init_all()`
+    calls `module_initall()` before any object initializes. Module
+    `preinit` solvers, and Python module `on_preinit(t)` functions, which
+    gridlabd does not have, run at gridlabd's point.
 
 References
 ----------
@@ -377,7 +389,7 @@ PROGRESS_ARGUMENTS = ("timestamp", "percent", "stdout", "stderr", "stage")
 INIT_DEFER = 2
 """`on_init` result that defers an object's initialization"""
 
-PYTHON_MODULE_EVENTS = ("init", "precommit", "presync", "sync", "postsync", "commit", "term")
+PYTHON_MODULE_EVENTS = ("preinit", "init", "postinit", "precommit", "presync", "sync", "postsync", "commit", "term")
 """Event handlers that a Python module loaded by GLM `module NAME;` may
 define as `on_<event>(t)` (gridlabd `python_module_load()`)"""
 
@@ -753,15 +765,18 @@ class Runner: # pylint: disable=too-many-instance-attributes
         if limit < 1:
             raise _Failure(exitcodes.INIERR, f"iteration_limit {limit} is not positive")
 
-        # initialization: objects, then modules (gridlabd exec_init())
+        # initialization: module preinit (gridlabd module_initall()), then
+        # objects (gridlabd init_all()), then module postinit
         globs.set("clock", start)
         stamp = globs.timestamp_to_string(start)
         for name in names:
             objects[name]["clock"] = stamp
         self._load_python_modules()
+        if not self._dispatch(exitcodes.INIERR, "on_preinit", Module.preinitall):
+            raise _Failure(exitcodes.INIERR, "module initialization failed (preinit)")
         self._initialize(names)
-        if not self._dispatch(exitcodes.INIERR, "on_init", Module.initall):
-            raise _Failure(exitcodes.INIERR, "module initialization failed")
+        if not self._dispatch(exitcodes.INIERR, "on_postinit", Module.postinitall):
+            raise _Failure(exitcodes.INIERR, "module initialization failed (postinit)")
         self._percent = None if stop == TS_NEVER else 0.0
         self._report("init")
         if any(module.has_solver("deltamode_desired") for module in Module.registry):
@@ -1002,14 +1017,17 @@ class Runner: # pylint: disable=too-many-instance-attributes
                 if not callable(call):
                     self.error(f"{name}.py: on_{hook} is not callable")
                     continue
+                if hook == "postinit" and module.has_solver("init"):
+                    self.warning(f"{name}.py: on_init and on_postinit are both defined; on_postinit is used")
                 module.set_solver(hook, self._python_module_solver(name, hook, call))
             self._verbose(f"python module '{name}' loaded ok")
 
     def _python_module_solver(self, name:str, hook:str, call:Callable) -> Callable:
         """Wrap a Python module event handler as gridlabd's python module
-        does (`python/python.cpp`): `on_init(t)` and `on_commit(t)` are true
-        or false, the sync handlers return a time (`TS_INVALID` on an
-        exception or a non-integer result), and `on_term(t)` returns nothing"""
+        does (`python/python.cpp`): `on_preinit(t)`, `on_init(t)`,
+        `on_postinit(t)`, and `on_commit(t)` are true or false, the sync
+        handlers return a time (`TS_INVALID` on an exception or a
+        non-integer result), and `on_term(t)` returns nothing"""
         def clock():
             return self.model.globals.getvalue("clock")
         def solver(*args):
@@ -1019,7 +1037,7 @@ class Runner: # pylint: disable=too-many-instance-attributes
             except Exception as err: # pylint: disable=broad-exception-caught
                 self.error(f"python {name}.on_{hook}({t}) failed: {type(err).__name__}: {err}")
                 return TS_INVALID if hook in ("precommit", "presync", "sync", "postsync") else False
-            if hook in ("init", "commit"):
+            if hook in ("preinit", "init", "postinit", "commit"):
                 if not result:
                     self.error(f"python {name}.on_{hook}({t}) returned False")
                 return bool(result)

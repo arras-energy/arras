@@ -167,8 +167,10 @@ Fast, self-contained tests of `arras.module`:
 - `register_class` and `classes`, including classes registered directly in
   `Class.registry`;
 - `set_solver`/`get_solver` by hook name and gridlabd symbol, replacing and
-  removing solvers, and constructor solvers;
-- the event-mode dispatchers: call order, the earliest-time rule with soft
+  removing solvers, constructor solvers, the `postinit` and
+  `on_postinit` names of `init`, and two names for one hook;
+- the event-mode dispatchers: call order, `preinitall` and `postinitall`
+  (with `initall` as `postinitall`), the earliest-time rule with soft
   times and `TS_INVALID`, the stop-at-first-failure and call-all rules,
   and the repeat-until-stable `clockupdateall` loop;
 - the deltamode dispatchers: module selection by `deltamode_desired`,
@@ -238,11 +240,14 @@ Fast, self-contained tests of `arras.runner` and `arras.main`:
   stages (#116), stop by returning `False`,
   callbacks that raise) and background runs with `wait()` and `stop()`;
 - module solvers in the loop: call order relative to the object handlers,
+  `preinit` before the objects initialize (none initialize when it fails)
+  and `postinit` (or `init`) after them, including deferred objects,
   module events that set the next time, solver failures and their exit
   codes, the reproduced precommit and commit rules, `clockupdate`, the
   deltamode warning, internal items and transforms, and heartbeats;
 - Python module event handlers loaded by `module NAME;` from the working
-  folder, `pythonpath`, or the user `lib` folder, modules that already have solvers, and handler
+  folder, `pythonpath`, or the user `lib` folder, modules that already have solvers, the
+  order of `on_preinit`, `on_init`, and `on_postinit`, and handler
   failures;
 - the module docstring examples (doctest).
 

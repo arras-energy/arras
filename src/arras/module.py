@@ -51,13 +51,16 @@ Given a name, `Module(name)` returns a module that is expected to satisfy:
 3. `set_solver(hook, call)` attaches a Python callable to one of the hooks
    in `SOLVERS`, named by its `arras` name or by the symbol that a gridlabd
    module library exports (`on_sync`, `clock_update`, `deltaClockUpdate`,
-   ...). A module has at most one solver per hook.
+   ...). A module has at most one solver per hook. `postinit` and
+   `on_postinit` are other names of the `init` hook.
 4. The dispatchers call the solvers of every loaded module, in load order,
    and combine the results as the core does:
 
    | Dispatcher | gridlabd function | Result |
    | ---------- | ----------------- | ------ |
-   | `initall()` | `module_initall()` | `False` at the first `init` solver that returns false, else `True` |
+   | `preinitall()` | `module_initall()` | `False` at the first `preinit` solver that returns false, else `True` |
+   | `postinitall()` | `module_initall()` | `False` at the first `init` (`postinit`) solver that returns false, else `True` |
+   | `initall()` | `module_initall()` | same as `postinitall()` |
    | `precommitall(t)` | `module_precommitall()` | earliest result by absolute time (soft times are negative), `TS_NEVER` when none |
    | `presyncall(t)` | `module_presyncall()` | same as `precommitall()` |
    | `syncall(t)` | `module_syncall()` | same as `precommitall()` |
@@ -93,7 +96,8 @@ Solvers
 
 | Hook | gridlabd symbol | Called as | Returns |
 | ---- | --------------- | --------- | ------- |
-| `init` | `on_init` | `init()` | `bool`: false stops the run |
+| `preinit` | none | `preinit()` | `bool`: false stops the run |
+| `init` (also `postinit`, `on_postinit`) | `on_init` | `init()` | `bool`: false stops the run |
 | `precommit` | `on_precommit` | `precommit(t)` | next time (`TS_NEVER`, a time, a negative soft time, or `TS_INVALID`) |
 | `presync` | `on_presync` | `presync(t)` | next time, before the top-down object pass |
 | `sync` | `on_sync` | `sync(t)` | next time, after the bottom-up object pass |
@@ -106,6 +110,11 @@ Solvers
 | `interupdate` | `interupdate` | `interupdate(clock, deltaclock, timestep, iteration)` | `SM_EVENT`, `SM_DELTA`, `SM_DELTA_ITER`, or `SM_ERROR` |
 | `deltaclockupdate` | `deltaClockUpdate` | `deltaclockupdate(next_time, timestep, mode)` | `SM_EVENT`, `SM_DELTA`, `SM_DELTA_ITER`, or `SM_ERROR` |
 | `postupdate` | `postupdate` | `postupdate(clock, deltaclock)` | `bool`: false fails the update |
+
+`arras.runner.Runner` calls the `preinit` solvers before it initializes
+any object, as gridlabd's `init_all()` calls `module_initall()`, and the
+`init` solvers, also named `postinit`, after every object, including
+deferred ones, has initialized. A module chooses the order it needs by the hook it uses.
 
 A heartbeat solver (`set_heartbeat()`) is called as `call(obj)` and returns
 a time. An internal item (`add_internal()`) is called as `sync(t1)` and
@@ -220,6 +229,14 @@ Differences from gridlabd (as of gridlabd master 076e78a, 2026-08-16)
    with no source type (`XS_UNKNOWN`), which `arras` accepts only when
    given as `source="UNKNOWN"` or `0`. The warning for such a transform
    does not name the target property and object.
+5. gridlabd has one module initialization hook, `on_init`, which
+   `module_initall()` calls before any object initializes. `arras` has
+   two: `preinit`, called at that point, and `init` (also named
+   `postinit`), called after the objects. The `on_init` symbol attaches to
+   `init`, so a solver attached as `on_init` runs after the objects;
+   attach it as `preinit` for gridlabd's order.
+6. Two names for the same hook in the solvers given to `Module()` (for
+   example `init` and `postinit`) raise `ModuleError`.
 
 References
 ----------
@@ -346,7 +363,8 @@ INTERNALS = ("randomvar", "schedule", "loadshape", "transform", "enduse")
 order `syncall_internals()` synchronizes them"""
 
 SOLVERS = {
-    "init": ("on_init",),
+    "preinit": ("on_preinit",),
+    "init": ("on_init", "postinit", "on_postinit"),
     "precommit": ("on_precommit",),
     "presync": ("on_presync",),
     "sync": ("on_sync",),
@@ -360,8 +378,11 @@ SOLVERS = {
     "deltaclockupdate": ("deltaClockUpdate",),
     "postupdate": ("postupdate",),
 }
-"""Solver hooks as `name: (gridlabd symbols)`, in the order of gridlabd's
-`struct s_module_list` call sequence"""
+"""Solver hooks as `name: (other names)`, in the order of gridlabd's
+`struct s_module_list` call sequence; the other names are the symbols that
+a gridlabd module library exports and other `arras` names (`postinit` for
+`init`). `preinit` and `init` both take the place of gridlabd's `on_init`
+(see `Module.preinitall()` and `Module.postinitall()`)"""
 
 _ALIASES = {symbol: name for name, symbols in SOLVERS.items() for symbol in symbols}
 
@@ -467,8 +488,12 @@ class Module: # pylint: disable=too-many-public-methods
         """Solvers keyed on hook name"""
         self.heartbeats: dict[str,Callable] = {}
         """Heartbeat solvers keyed on class name"""
+        hooks = {}
         for hook, call in solvers.items():
-            self._check_solver(hook, call)
+            name = self._check_solver(hook, call)
+            if name in hooks:
+                raise ModuleError(f"module '{self.name}' solvers '{hooks[name]}' and '{hook}' name the same hook '{name}'")
+            hooks[name] = hook
         for hook, call in solvers.items():
             self.solvers[_ALIASES.get(hook,hook)] = call
         Module._count += 1
@@ -634,19 +659,46 @@ class Module: # pylint: disable=too-many-public-methods
         return [module for module in cls.registry if hook in module.solvers]
 
     @classmethod
-    def initall(cls) -> bool:
-        """Call every `init` solver (gridlabd `module_initall()`)
+    def _initall(cls, hook:str) -> bool:
+        for module in cls._solving(hook):
+            if not module.solvers[hook]():
+                _logger.error("module %s on_%s() failed", module.name, "postinit" if hook == "init" else hook)
+                return False
+        return True
+
+    @classmethod
+    def preinitall(cls) -> bool:
+        """Call every `preinit` solver (gridlabd `module_initall()`)
+
+        `arras.runner.Runner` calls it before any object initializes, as
+        gridlabd's `init_all()` calls `module_initall()`.
 
         Returns
         -------
         - `bool`: `False` at the first solver that returns false (later
           modules are not called), else `True`
         """
-        for module in cls._solving("init"):
-            if not module.solvers["init"]():
-                _logger.error("module %s on_init() failed", module.name)
-                return False
-        return True
+        return cls._initall("preinit")
+
+    @classmethod
+    def postinitall(cls) -> bool:
+        """Call every `init` solver (attached as `init`, `on_init`,
+        `postinit`, or `on_postinit`)
+
+        `arras.runner.Runner` calls it after every object, including
+        deferred ones, has initialized.
+
+        Returns
+        -------
+        - `bool`: `False` at the first solver that returns false (later
+          modules are not called), else `True`
+        """
+        return cls._initall("init")
+
+    @classmethod
+    def initall(cls) -> bool:
+        """Call every `init` solver; the same as `postinitall()`"""
+        return cls.postinitall()
 
     @classmethod
     def _earliest(cls, hook:str, t:int) -> int:
