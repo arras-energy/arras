@@ -15,6 +15,7 @@ const STANDARD_TABS = [
 const SAVE_TIMEOUT = 300000;  // ms a module editor may take to save (save_model() limit, 300 s)
 const READY_TIMEOUT = 60000;  // ms a module editor page may take to load (EditorServers.STARTUP_TIMEOUT)
 const PROGRESS_KEEP = { done: 4000, error: 10000 };  // ms a finished status stays in the top bar
+const SPLASH_MIN = 3000;  // ms the start screen shows at least, counted from the start of the page load (16.25)
 const SETTINGS_KEY = "arras.settings", ROOTS_KEY = "arras.roots", PROJECT_KEY = "arras.project";
 const AGENT_DEFAULTS = { agent: "claude", keySource: "default", key: "", keyFile: "" };
 const AGENT_NAMES = { claude: "Claude (Anthropic)" };
@@ -136,6 +137,7 @@ function progress(text, { status = "busy", step, total } = {}) {
     progressTimer = setTimeout(() => { S.progress = null; renderProgress(); }, PROGRESS_KEEP[status] || PROGRESS_KEEP.done);
   }
   renderProgress();
+  splashProgress(text, { status, step, total });
 }
 
 function renderProgress() {
@@ -151,6 +153,83 @@ function renderProgress() {
     several ? h("span", { class: "bar" }, h("span", { style: `width:${Math.round(100 * (p.step - 1) / p.total)}%` })) : null,
     h("span", { class: "ptext" }, several ? `${p.step}/${p.total} ` : "", p.text),
     p.status === "busy" && secs >= 2 ? h("span", { class: "elapsed" }, `${secs} s`) : null].filter(Boolean));
+}
+
+// Start screen (16.25): index.html shows it before this script runs; it shows
+// each initialization step (and the steps of the first project load, through
+// progress()) until start() ends and SPLASH_MIN has passed since the page
+// started loading, then fades out. An error stays on it until it closes.
+let splashOpen = true, splashStatus = "busy";
+function splashProgress(text, { status = "busy", step, total } = {}) {
+  const el = $("#splash");
+  if (!splashOpen || !el || splashStatus === "error") return;  // an error stays shown
+  splashStatus = status;
+  el.classList.toggle("error", status === "error");
+  el.classList.toggle("done", status === "done");
+  $("#splash-status").textContent = text;
+  const bar = $(".splash-bar", el), fill = $("#splash-fill");
+  const several = status === "busy" && total > 1;
+  bar.classList.toggle("indeterminate", status === "busy" && !several);
+  fill.style.width = several ? `${Math.round(100 * (step - 1) / total)}%` : status === "busy" ? "" : "100%";
+}
+
+async function closeSplash() {
+  const el = $("#splash");
+  if (!splashOpen || !el) return;
+  const wait = SPLASH_MIN - performance.now();  // performance.now() counts from the start of the page load
+  if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+  splashOpen = false;
+  hideSplash();
+}
+
+function hideSplash() {
+  const el = $("#splash");
+  el.classList.add("closing");
+  setTimeout(() => { el.hidden = true; el.classList.remove("closing", "about"); }, 450);
+}
+
+// About box (16.26): the brand shows the start screen again, without the
+// progress, with a table of the loaded modules (those of the open project, or
+// every installed module when no project is open) and the version, copyright,
+// and license of arras and of each module's distribution (GET /api/about).
+// Close, Escape, or a click outside it closes it.
+async function openAbout() {
+  if (splashOpen) return;
+  const el = $("#splash"), box = $("#splash-about");
+  closeMenus();
+  box.replaceChildren(h("p", { class: "caption" }, "Reading the modules…"));
+  box.hidden = false;
+  $(".splash-buttons", el).hidden = false;
+  el.classList.remove("closing", "error", "done");
+  el.classList.add("about");
+  el.hidden = false;
+  $("#splash-close").focus();
+  let data;
+  try {
+    data = await api(`/api/about${S.project ? `?project=${enc(S.project.name)}` : ""}`);
+  } catch (err) {
+    box.replaceChildren(h("p", { class: "caption" }, `Modules not read: ${err.message}`));
+    return;
+  }
+  const cell = (v, cls = "") => v ? h("td", { class: cls }, v) : h("td", { class: "none" }, "–");
+  const row = (name, a, extra) => h("tr", {},
+    h("td", {}, a.homepage ? h("a", { href: a.homepage, target: "_blank", rel: "noopener" }, name) : name, extra ? ` (${extra})` : ""),
+    cell(a.distribution, "mono"), cell(a.version, "mono"), cell(a.license), cell(a.copyright));
+  const rows = [row("arras", data.application, "core")].concat(data.modules.map(m =>
+    row(m.module, m, m.installed ? (m.editor ? `editor: ${m.editor}` : "") : "not installed")));
+  box.replaceChildren(
+    h("p", { class: "caption" }, data.project
+      ? `Modules of project ${data.project} (${data.modules.length})`
+      : `Installed modules (${data.modules.length}); no project is open`),
+    h("table", {}, h("thead", {}, h("tr", {}, ...["Module", "Distribution", "Version", "License", "Copyright"].map(t => h("th", {}, t)))),
+      h("tbody", {}, ...rows)));
+}
+
+function closeAbout() {
+  const el = $("#splash");
+  if (splashOpen || el.hidden || !el.classList.contains("about")) return;
+  hideSplash();
+  $(".brand").focus();
 }
 
 // Solver progress: started when a solver is clicked or the module reports it
@@ -1418,14 +1497,17 @@ async function start() {
     if (!e.target.closest(".dropdown")) closeMenus();
   });
   $("#exit-btn").onclick = exitServer;
-  // the brand opens no project without a history entry (Exit closes only a tab with one, 16.22)
-  $(".brand").onclick = (e) => { e.preventDefault(); go(""); };
+  // the brand shows the About box (16.26)
+  $(".brand").onclick = (e) => { e.preventDefault(); openAbout(); };
+  $("#splash-close").onclick = closeAbout;
+  $("#splash").addEventListener("click", (e) => { if (e.target.id === "splash") closeAbout(); });
   $("#undo-btn").onclick = () => post(activeFrame(), { type: "undo" });
   $("#redo-btn").onclick = () => post(activeFrame(), { type: "redo" });
   const name = $("#project-name");
   name.addEventListener("change", () => renameProject(name.value));
   name.addEventListener("keydown", (e) => { if (e.key === "Enter") name.blur(); if (e.key === "Escape") { name.value = S.project ? S.project.name : ""; name.blur(); } });
   document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("#splash").hidden) return closeAbout();
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.key.toLowerCase() === "s" && S.project) { e.preventDefault(); guarded(saveAll); }
     const inField = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName);
@@ -1439,9 +1521,13 @@ async function start() {
   });
   window.addEventListener("pageshow", (e) => { if (e.persisted) S.navigating = false; });  // back from the back-forward cache
   try {
+    splashProgress("Reading the server information", { step: 1, total: 3 });
     await loadMeta();
+    $("#splash-version").textContent = `arras ${S.meta.version}`;
+    splashProgress("Reading the projects", { step: 2, total: 3 });
     await loadProjects();
   } catch (err) {
+    splashProgress(`Not initialized: ${err.message}`, { status: "error" });
     toast(err.message, true);
   }
   render();
@@ -1451,7 +1537,13 @@ async function start() {
     const last = recall(PROJECT_KEY, null);
     if (last && S.projects.some(p => p.name === last)) first = last;
   }
-  await openProject(first);
+  splashProgress(first ? `Opening project ${first}` : "Ready", { step: 3, total: 3 });
+  try {
+    await openProject(first);
+  } finally {
+    if (splashStatus === "busy") splashProgress("Ready", { status: "done" });  // a project load reports its own end
+    closeSplash();
+  }
   // file lists change when the text editor (another tab) saves
   window.addEventListener("focus", () => { if (S.project && S.tab === "project") reloadProject().catch(() => {}); });
 }

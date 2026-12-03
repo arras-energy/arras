@@ -26,6 +26,13 @@ All `POST` requests must carry the header `X-Arras: 1` and a JSON body
     (`arras.editor.servers.TOOLS`), `folders` (`arras.editor.project.FOLDERS`),
     `model_formats`, `text_formats`, `editors` (`Editor.to_dict()` of each
     installed module editor), `installs` (whether module installs are on)
+  - `GET /api/about?project=NAME`: `{"application", "project", "modules"}`
+    for the About box (decision 16.26): `application` is `about("arras")`
+    (`distribution`, `version`, `license`, `copyright`, `summary`,
+    `homepage`), and `modules` lists the modules of project `NAME` (those
+    its record lists or its active model uses), or every installed module
+    without `project`, each `{module, installed, editor}` plus `about()` of
+    the distribution that provides it
   - `POST /api/root`: `{"root"}` -> `{"root"}`: use another projects folder
     (created if missing); stops every editor server
   - `POST /api/folders`: `{"path"?}` -> `{"path", "parent", "folders",
@@ -169,6 +176,49 @@ def _distribution(module:str) -> tuple[str|None, str|None]:
         dist = getattr(entry, "dist", None)
         return (dist.name, dist.version) if dist else (f"arras-{module}", None)
     return None, None
+
+def _license(dist:importlib.metadata.Distribution) -> str|None:
+    """License of a distribution: `License-Expression`, a short `License`, or the license classifier"""
+    meta = dist.metadata
+    text = meta.get("License-Expression") or meta.get("License")
+    if text and "\n" not in text.strip() and len(text) <= 80:
+        return text.strip()
+    for item in meta.get_all("Classifier") or []:
+        if item.startswith("License ::"):
+            return item.split("::")[-1].strip()
+    return None
+
+def _copyright(dist:importlib.metadata.Distribution) -> str|None:
+    """First `Copyright` line of the distribution's license files, or `None`"""
+    names = {os.path.basename(x) for x in dist.metadata.get_all("License-File") or []} or {"LICENSE"}
+    for file in dist.files or []:
+        if os.path.basename(str(file)) not in names:
+            continue
+        try:
+            text = file.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for line in (text or "").splitlines():
+            if line.strip().lower().startswith("copyright"):
+                return line.strip()
+    return None
+
+def about(dist_name:str|None) -> dict:
+    """`{distribution, version, license, copyright, summary, homepage}` of an installed distribution
+    (each `None` when unknown); used by `GET /api/about`"""
+    result = {"distribution": dist_name, "version": None, "license": None, "copyright": None,
+        "summary": None, "homepage": None}
+    if not dist_name:
+        return result
+    try:
+        dist = importlib.metadata.distribution(dist_name)
+    except importlib.metadata.PackageNotFoundError:
+        return result
+    urls = dict(x.split(",", 1) for x in dist.metadata.get_all("Project-URL") or [] if "," in x)
+    result.update(version=dist.version, license=_license(dist), copyright=_copyright(dist),
+        summary=dist.metadata.get("Summary"),
+        homepage=(urls.get("Homepage") or dist.metadata.get("Home-page") or "").strip() or None)
+    return result
 
 def model_formats(available:dict[str, Editor]) -> list[str]:
     """Model file extensions: `glm`, `json`, and those of the module editors"""
@@ -374,6 +424,22 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
             home=os.path.expanduser("~"), tools=TOOLS, folders=FOLDERS, model_formats=model_formats(editors_now),
             text_formats=TEXT_FORMATS, editors=[x.to_dict() for x in editors_now.values()],
             installs=Model.module_installer is not None)
+
+    @app.get("/api/about")
+    def about_page():
+        name = request.args.get("project")
+        if name:
+            modules = [x["name"] for x in project_dict(workspace().get(name))["modules"]]
+        else:
+            modules = sorted({x.name for x in importlib.metadata.entry_points(group="arras.modules")})
+        editors_now = available()
+        rows = []
+        for module in modules:
+            dist, _ = _distribution(module)
+            editor = editors_now.get(module)
+            rows.append({"module": module, "installed": dist is not None,
+                "editor": (editor.title or module) if editor else None, **about(dist)})
+        return jsonify(application=about("arras"), project=name or None, modules=rows)
 
     @app.post("/api/root")
     def set_root():

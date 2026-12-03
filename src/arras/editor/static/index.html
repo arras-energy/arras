@@ -8,10 +8,27 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body class="shell">
+<!-- Start screen (decision 16.25, UIDESIGN.md item 13): copyright, license, and
+     initialization progress; in the HTML so it shows before app.js runs, and
+     hidden by app.js after initialization and at least SPLASH_MIN (3 s). The
+     brand shows it again as the About box, with the loaded modules (16.26, item 14) -->
+<div id="splash" class="splash" role="dialog" aria-modal="true" aria-labelledby="splash-title" aria-describedby="splash-status">
+  <div class="splash-box">
+    <div id="splash-title" class="splash-brand"><span class="mark">Arras</span> Energy</div>
+    <div id="splash-version" class="splash-version">&nbsp;</div>
+    <div class="splash-bar"><span id="splash-fill"></span></div>
+    <div id="splash-status" class="splash-status" role="status" aria-live="polite">Starting</div>
+    <div id="splash-about" class="splash-about" hidden></div>
+    <p class="splash-legal">Copyright &copy; 2026 Arras. Released under the
+      <a href="https://opensource.org/license/mit" target="_blank" rel="noopener">MIT License</a>.<br>
+      The software is provided "as is", without warranty of any kind.</p>
+    <div class="splash-buttons" hidden><button id="splash-close" type="button">Close</button></div>
+  </div>
+</div>
 <!-- Top bar (UIDESIGN.md item 1): brand, project name, projects folder, Undo/Redo,
      active module, the module's solvers, and Exit at the right edge -->
 <header class="topbar">
-  <a class="brand" href="/#" title="Arras Energy"><span class="mark">Arras</span> Energy</a>
+  <a class="brand" href="/#" title="About Arras Energy: version, copyright, license, and the loaded modules"><span class="mark">Arras</span> Energy</a>
   <input id="project-name" class="name-input" spellcheck="false" autocomplete="off" placeholder="No project" title="Project name: type a new name to rename the project" aria-label="Project name" disabled>
   <span id="dirty" class="dirty" title="Unsaved changes: a module editor has edits not saved to the model" aria-label="Unsaved changes" hidden>●</span>
   <div class="menu">

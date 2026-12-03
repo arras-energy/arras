@@ -66,6 +66,48 @@ def test_pages(client):
     assert b"planned" in client.get("/run/").data
     assert b"not found" in client.get("/data/?project=none").data
 
+def test_start_screen(client):
+    # the start screen is in the page itself, so it shows before app.js runs (decision 16.25)
+    page = client.get("/").data
+    assert b'id="splash"' in page and b'id="splash-status"' in page
+    assert b"Copyright &copy; 2026 Arras" in page and b"MIT License" in page
+    script = client.get("/static/app.js").data
+    assert b"const SPLASH_MIN = 3000;" in script
+    # the brand shows it again as the About box (decision 16.26)
+    assert b'id="splash-about"' in page and b'id="splash-close"' in page
+    assert b"openAbout()" in script
+
+def test_about_distribution(tmp_path, monkeypatch):
+    # version, license, copyright, summary, and homepage come from the distribution's metadata
+    import arras.editor.server # pylint: disable=import-outside-toplevel
+    info = tmp_path / "arras_aboutmod-1.2.3.dist-info"
+    (info / "licenses").mkdir(parents=True)
+    (info / "METADATA").write_text("Metadata-Version: 2.4\nName: arras-aboutmod\nVersion: 1.2.3\n"
+        "Summary: About test module\nLicense-Expression: BSD-3-Clause\nLicense-File: LICENSE\n"
+        "Project-URL: Homepage, https://example.com/aboutmod\n", encoding="utf-8")
+    (info / "licenses" / "LICENSE").write_text("BSD 3-Clause License\n\nCopyright (c) 2025, Example\n", encoding="utf-8")
+    (info / "RECORD").write_text("arras_aboutmod-1.2.3.dist-info/METADATA,,\n"
+        "arras_aboutmod-1.2.3.dist-info/licenses/LICENSE,,\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    assert arras.editor.server.about("arras-aboutmod") == {"distribution": "arras-aboutmod", "version": "1.2.3",
+        "license": "BSD-3-Clause", "copyright": "Copyright (c) 2025, Example", "summary": "About test module",
+        "homepage": "https://example.com/aboutmod"}
+    assert arras.editor.server.about("arras-not-installed")["version"] is None
+    assert arras.editor.server.about(None)["distribution"] is None
+
+def test_about_page(client, post, monkeypatch):
+    import arras.editor.server # pylint: disable=import-outside-toplevel
+    monkeypatch.setattr(arras.editor.server, "_module_installed", lambda name: name == "fake")
+    monkeypatch.setattr(arras.editor.server, "_distribution", lambda name: ("arras-fake", "0.0.0") if name == "fake" else (None, None))
+    data = client.get("/api/about").get_json()
+    assert data["application"]["distribution"] == "arras" and data["project"] is None
+    assert post("/api/projects/new", {"name": "ab"})[0] == 200
+    assert post("/api/projects/ab/modules/add", {"module": "fake"})[0] == 200
+    data = client.get("/api/about?project=ab").get_json()
+    assert data["project"] == "ab"
+    assert [(x["module"], x["installed"], x["editor"], x["distribution"]) for x in data["modules"]] == [("fake", True, "Fake editor", "arras-fake")]
+    assert client.get("/api/about?project=none").status_code in (400, 404)
+
 def test_guards(client):
     assert client.post("/api/projects/new", json={"name": "a"}).status_code == 403
     res = client.post("/api/projects/new", data="name=a", headers={**HEADERS,
