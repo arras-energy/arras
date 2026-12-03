@@ -50,6 +50,11 @@ All `POST` requests must carry the header `X-Arras: 1` and a JSON body
   - `POST /api/projects/<name>/modules/add`: `{"module"}` -> project (installs
     the module's distribution when it is missing and installs are on;
     creates the active model `models/NAME.glm` when the project has none)
+  - `POST /api/projects/<name>/modules/import`: `{"module"}` -> project:
+    make a module of the project (one its record lists or its active model
+    uses) available, installing its distribution when it is missing and
+    installs are on, without changing the record or the active module; the
+    page calls it for each module of the project when it loads the project
   - `POST /api/projects/<name>/modules/remove`: `{"module", "confirm"?}` ->
     `{"confirm": true, "objects": {file: [names]}}` when objects need the
     module and `confirm` is not set; otherwise project, after deleting them
@@ -459,25 +464,43 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
             project.update(**fields)
         return jsonify(project_dict(project))
 
+    def install(module:str) -> bool:
+        """Install the distribution of `module` when no installed one provides
+        it; True when it was installed now (`ProjectError` when it cannot be)"""
+        from arras.model import Model, ModelError # pylint: disable=import-outside-toplevel
+        if _module_installed(module):
+            return False
+        installer = Model.module_installer
+        if installer is None:
+            raise ProjectError(f"no installed distribution provides module '{module}', and module installs are turned off")
+        try:
+            if not installer(module):
+                raise ProjectError(f"no distribution of module '{module}' was found (arras-{module})")
+        except ModelError as err:
+            raise ProjectError(str(err)) from err
+        return True
+
     @app.post("/api/projects/<name>/modules/add")
     def module_add(name):
-        from arras.model import Model, ModelError # pylint: disable=import-outside-toplevel
         module = check_name(str(body()["module"]).strip(), "module name")
         project = workspace().get(name)
-        if not _module_installed(module):
-            installer = Model.module_installer
-            if installer is None:
-                raise ProjectError(f"no installed distribution provides module '{module}', and module installs are turned off")
-            try:
-                if not installer(module):
-                    raise ProjectError(f"no distribution of module '{module}' was found (arras-{module})")
-            except ModelError as err:
-                raise ProjectError(str(err)) from err
+        install(module)
         modules = [str(x) for x in project.record.get("modules") or []]
         if module not in modules:
             modules.append(module)
         project.update(modules=modules, module=module)
         ensure_model(project)
+        return jsonify(project_dict(project))
+
+    @app.post("/api/projects/<name>/modules/import")
+    def module_import(name):
+        module = check_name(str(body()["module"]).strip(), "module name")
+        project = workspace().get(name)
+        data = project_dict(project)
+        if module not in [x["name"] for x in data["modules"]]:
+            raise ProjectError(f"module '{module}' is not a module of project '{name}'")
+        if not install(module):
+            return jsonify(data)
         return jsonify(project_dict(project))
 
     @app.post("/api/projects/<name>/modules/remove")

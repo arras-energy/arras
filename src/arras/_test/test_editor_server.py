@@ -264,6 +264,8 @@ def test_modules(client, post, monkeypatch, fakemod):
     post("/api/projects/new", {"name": "s1"})
     status, data = post("/api/projects/s1/modules/add", {"module": "nomodule"})
     assert status == 400 and "module installs are turned off" in data["error"]
+    status, data = post("/api/projects/s1/modules/import", {"module": "fakemod"})
+    assert status == 400 and "not a module of project 's1'" in data["error"]
     status, data = post("/api/projects/s1/modules/add", {"module": "fakemod"})
     assert status == 200 and data["model"] == "s1.glm" and data["module"] == "fakemod"
     assert data["modules"][0] == {"name": "fakemod", "added": True, "used": True, "installed": True,
@@ -286,6 +288,40 @@ def test_modules(client, post, monkeypatch, fakemod):
     assert status == 200 and data["modules"] == [] and data["module"] is None
     text = client.get("/api/projects/s1/file/models/s1.glm").data.decode()
     assert "fakemod" not in text and '"n2"' in text and '"n1"' not in text
+
+def test_modules_import(client, post, monkeypatch):
+    """Loading a project imports the modules its active model uses: a missing
+    distribution is installed when installs are on, and the record and the
+    active module do not change"""
+    import arras.editor.server # pylint: disable=import-outside-toplevel
+    installed = {"fake"}
+    monkeypatch.setattr(arras.editor.server, "_module_installed", lambda name: name in installed)
+    monkeypatch.setattr(arras.editor.server, "_distribution", lambda name: (f"arras-{name}", "0.0.0") if name in installed else (None, None))
+    post("/api/projects/new", {"name": "s1"})
+    post("/api/projects/s1/text/save", {"folder": "models", "file": "a.glm", "text": "module fake;\nmodule newmod;\n"})
+    data = client.get("/api/projects/s1").get_json()
+    assert data["module"] == "fake" and [(m["name"], m["installed"], m["added"]) for m in data["modules"]] == [
+        ("fake", True, False), ("newmod", False, False)]
+    # installs off
+    status, data = post("/api/projects/s1/modules/import", {"module": "newmod"})
+    assert status == 400 and "module installs are turned off" in data["error"]
+    # installs on
+    def installer(name):
+        installed.add(name)
+        return True
+    monkeypatch.setattr(Model, "module_installer", installer)
+    status, data = post("/api/projects/s1/modules/import", {"module": "newmod"})
+    assert status == 200 and data["module"] == "fake"
+    assert [(m["name"], m["installed"], m["added"]) for m in data["modules"]] == [("fake", True, False), ("newmod", True, False)]
+    assert "modules" not in app_record(client, "s1") or not app_record(client, "s1")["modules"]
+    # an installed module is not installed again
+    monkeypatch.setattr(Model, "module_installer", lambda name: pytest.fail("installed again"))
+    assert post("/api/projects/s1/modules/import", {"module": "fake"})[0] == 200
+    assert post("/api/projects/s1/modules/import", {"module": "../x"})[0] == 400
+
+def app_record(client, name):
+    """The record of project `name` as `GET /api/projects` lists it"""
+    return next(x for x in client.get("/api/projects").get_json()["projects"] if x["name"] == name)
 
 class EmbedEditor(FakeEditor):
     module = "embed"
