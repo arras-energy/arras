@@ -11,6 +11,7 @@ import sys
 import arras.exitcodes
 import arras.exceptions
 import arras.runner
+import arras.urls
 
 RUNNER_VALUES = ("-D", "--define", "-o", "--output")
 """Runner options followed by a value (`arras.runner`)"""
@@ -68,14 +69,18 @@ def project_model(name:str, root:str|None=None) -> str:
             f"{' or '.join('.'+x for x in MODEL_FORMATS)} file; save it as GLM in the Arras Energy page")
     return project.resolve("models", model)
 
-def run_arguments(args:list[str]) -> tuple[list[str], str|None]:
+def run_arguments(args:list[str]) -> tuple[list[str], str|None]: # pylint: disable=too-many-branches
     """Runner arguments and working folder of `arras --run ARGS`
 
-    A positional argument that is neither an existing file nor a file name
-    ending in `.glm` or `.json` names a project (`project_model()`), which
-    is run with `--check` from its `models/` folder; `--root DIR` (or
-    `--root=DIR`) chooses the projects folder. Other paths are made
-    absolute when a project is run, since the run changes folder.
+    A positional argument that is neither an existing file, a file name
+    ending in `.glm` or `.json`, nor an `http` or `https` URL names a
+    project (`project_model()`), which is run with `--check` from its
+    `models/` folder; `--root DIR` (or `--root=DIR`) chooses the projects
+    folder. Other paths are made absolute when a project is run, since the
+    run changes folder. A URL is passed to the runner as it is, which reads
+    the `.glm` or `.json` file at the URL (`arras.model.Model.read()`); a
+    URL of any other file is refused (a project is downloaded with
+    `arras -P URL`).
 
     Arguments
     ---------
@@ -88,8 +93,8 @@ def run_arguments(args:list[str]) -> tuple[list[str], str|None]:
 
     Exceptions
     ----------
-    - `RunError`: more than one project, `--root` without a folder, or
-      `project_model()`'s errors
+    - `RunError`: more than one project, `--root` without a folder, a URL
+      that does not end in `.glm` or `.json`, or `project_model()`'s errors
     """
     root, rest, i = None, [], 0
     while i < len(args):
@@ -117,6 +122,12 @@ def run_arguments(args:list[str]) -> tuple[list[str], str|None]:
         elif arg.startswith("-"):
             if arg.startswith("--output="):
                 paths.append(len(out))
+            out.append(arg)
+        elif arras.urls.is_url(arg):
+            if arras.urls.extension(arg) not in tuple("."+x for x in MODEL_FORMATS):
+                formats = " or ".join("."+x for x in MODEL_FORMATS)
+                raise RunError(f"'{arg}' is not the URL of a {formats} model "
+                    "(download a project with arras -P URL)")
             out.append(arg)
         elif os.path.exists(arg) or os.path.splitext(arg)[1][1:].lower() in MODEL_FORMATS:
             paths.append(len(out))

@@ -3,7 +3,7 @@
 Syntax:
 
     arras [--edit] [EDITOR OPTIONS ...]
-    arras --run [OPTIONS ...] FILE1 [FILE2 [...]] [OPTIONS ...]
+    arras --run [OPTIONS ...] FILE1|URL1 [FILE2|URL2 [...]] [OPTIONS ...]
     arras --run [OPTIONS ...] PROJECT [--root ROOT] [OPTIONS ...]
 
 Without `--run`, the `arras` command opens the Arras Energy page in a
@@ -12,7 +12,9 @@ the model files named on the command line and solves the quasi-steady time
 series in Python with `arras.runner.Runner`; it does not run `gridlabd`.
 Arguments are processed in order.
 
-A `--run` argument that is neither an existing file nor a `.glm` or
+A `--run` argument that is an `http` or `https` URL of a `.glm` or
+`.json` file reads the model at the URL (see `arras.urls`). Any other
+`--run` argument that is neither an existing file nor a `.glm` or
 `.json` file name names a project in the projects folder (`--root ROOT`,
 default `~/arras-projects` or the `ARRAS_PROJECTS` environment variable):
 the project's active model is checked and run from its `models/` folder.
@@ -23,6 +25,7 @@ The project must be ready to run: it exists, and its active model is a
 Command-line options (with `--run`)
 -----------------------------------
 -  `FILE.glm`, `FILE.json`: Reads a model file
+-  `URL`: Reads the `.glm` or `.json` model file at an `http` or `https` URL
 -  `--define|-D NAME=VALUE`: Defines or sets a global variable
 -  `--output|-o FILE`: Saves the model to FILE (`.glm` or `.json`) when the run ends
 -  `--check|-c`: Checks the model before the simulation starts
@@ -60,6 +63,10 @@ Python API
    user folder (`ARRAS_USERDIR`, else `~/.arras`: files installed at runtime
    and shared by all models), and the working folder (project files), and
    the file search across them (see `arras.folders`)
+-  `arras.urls`: downloads of the models, included files, modules, data
+   files, and projects that are named by `http` or `https` URLs, with a
+   timeout, a size limit, and the `ARRAS_URL_ACCESS` switch (see
+   `arras.urls`)
 -  `arras.runner.Runner`: quasi-steady time-series simulation of a model,
    in the foreground or in a background thread with a progress callback
    (see `arras.runner`)
@@ -78,7 +85,10 @@ modules are in their own distributions,
 named `arras-NAME`, in the repositories `arras-energy/arras-NAME`; when a
 model loads a module that no installed package provides,
 `arras.model.install_module()` installs its distribution with `pip` if the
-repository exists (set `ARRAS_MODULE_INSTALL=0` to turn this off):
+repository exists (set `ARRAS_MODULE_INSTALL=0` to turn this off).
+`module NAME @ "URL";` installs it from another place instead: a git
+repository, an archive, or a wheel, or a Python file `NAME.py` that the
+runner loads (see `arras.model.install_module()`):
 
 -  `assert` (distribution [`arras-assert`](https://github.com/arras-energy/arras-assert),
    [documentation](https://arras-energy.github.io/arras-assert)): the
@@ -136,6 +146,7 @@ repository exists (set `ARRAS_MODULE_INSTALL=0` to turn this off):
 import arras.exceptions as exception
 import arras.exitcodes as exitcodes
 import arras.folders
+import arras.urls
 import arras.globals
 import arras.oclass
 import arras.main as main

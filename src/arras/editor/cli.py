@@ -9,6 +9,7 @@ Examples
 
     arras
     arras -P ieee13
+    arras -P https://github.com/OWNER/REPO/tree/main/ieee13
     arras --root ~/studies -p 8070 --no-browser
 
 `arras` opens the page unless `--run` is given (`arras.main`); `--edit` is
@@ -20,6 +21,11 @@ opens it in a browser; if an Arras Energy server is already running on the
 port, it opens the page there, with that server's token (`token_file()`),
 instead of starting another server. Module editors open only in the page
 (decision 16.1): `arras --edit FILE` is refused with a message saying so.
+
+`-P URL` downloads the project at an `http` or `https` URL into the
+projects folder (of the running server, if there is one) and opens it
+(`arras.editor.project.Workspace.download()`, decision 16.27); when a
+project downloaded from the same URL is already there, it opens that one.
 """
 
 import os
@@ -35,6 +41,7 @@ import urllib.error
 import urllib.request
 import importlib.metadata
 
+import arras.urls
 from arras.editor import Editor
 
 _logger = logging.getLogger(__file__)
@@ -97,7 +104,40 @@ def running_server(host:str, port:int) -> dict|None:
         return None
     return meta | {"token": token}
 
-def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|None=None,
+def download_project(url:str, root:str, base:str, meta:dict|None) -> str:
+    """Download the project at `url` and return its name: through the
+    running server at `base` when `meta` (its `running_server()`) is given,
+    else into `root`; a project downloaded from the same URL is reused
+
+    Exceptions
+    ----------
+    - `ProjectError`, `ValueError`: the download fails
+    """
+    # pylint: disable=import-outside-toplevel
+    if meta is None:
+        from arras.editor.project import Workspace
+        project = Workspace(root).download(url, reuse=True)
+        print(f"arras: project {project.name} in {project.path} is from {url}")
+        return project.name
+    request = urllib.request.Request(base + "api/projects/download"
+        + f"?token={urllib.parse.quote(meta['token'] or '')}",
+        data=json.dumps({"url": url, "reuse": True}).encode(),
+        headers={"X-Arras": "1", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=arras.urls.timeout() * 2) as res:
+            name = json.load(res)["name"]
+    except urllib.error.HTTPError as err:
+        try:
+            message = json.load(err).get("error") or str(err)
+        except ValueError:
+            message = str(err)
+        raise ValueError(f"cannot download the project at '{url}': {message}") from err
+    except OSError as err:
+        raise ValueError(f"cannot download the project at '{url}': {err}") from err
+    print(f"arras: project {name} in {meta['root']} is from {url}")
+    return name
+
+def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|None=None, # pylint: disable=too-many-locals,too-many-statements
         browser:bool=True) -> int:
     """Open the Arras Energy page on the server at `host`:`port`, starting
     the server if none is running there
@@ -106,7 +146,8 @@ def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|Non
     ---------
     - `root`: projects folder (used only when a server is started)
     - `host`, `port`: server interface and port
-    - `project`: project to open (must exist)
+    - `project`: project to open (must exist), or the URL of a project to
+      download and open (`download_project()`)
     - `browser`: open the page in a web browser
 
     Returns
@@ -120,8 +161,10 @@ def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|Non
     """
     # pylint: disable=import-outside-toplevel
     base = _local_url(host, port)
-    page = f"#{urllib.parse.quote(project)}" if project else ""
     meta = running_server(host, port)
+    if project and arras.urls.is_url(project):
+        project = download_project(project, root, base, meta)
+    page = f"#{urllib.parse.quote(project)}" if project else ""
     if meta:
         url = f"{base}?token={urllib.parse.quote(meta['token'])}{page}"
         if project:
@@ -232,7 +275,7 @@ def main(argv:list[str]|None=None) -> int:
             "https://arras-energy.github.io/arras/arras.html). See "
             "https://arras-energy.github.io/arras/arras/editor.html for full documentation.")
     parser.add_argument("file", nargs="?", help=argparse.SUPPRESS) # removed (16.1): refused with a message
-    parser.add_argument("-P", "--project", help="project to open")
+    parser.add_argument("-P", "--project", help="project to open, or the URL of a project to download and open")
     parser.add_argument("-r", "--root", default=DEFAULT_ROOT,
         help=f"projects folder (default {DEFAULT_ROOT}; set ARRAS_PROJECTS to change)")
     parser.add_argument("-p", "--port", type=int,

@@ -32,9 +32,25 @@ pypower = "pypower.editor:EDITOR"
 
 See the [`arras.editor` documentation](https://arras-energy.github.io/arras/arras/editor.html) for the options, the editor API, the page protocol, and what is not promised. The page is modeled on the front tool of [eudoxys/pptools](https://github.com/eudoxys/pptools).
 
+## URLs
+
+`arras` reads models, modules, data files, and projects from `http` and `https` URLs (see [`arras.urls`](https://arras-energy.github.io/arras/arras/urls.html)):
+
+```bash
+arras --run https://example.com/models/ieee13.glm                 # run a model at a URL
+arras -P https://github.com/OWNER/REPO/tree/main/studies/ieee13    # download a project and open it
+```
+
+- Models: `arras --run URL`, `Model(URL)`, and `Model.read()` read `.glm` and `.json` URLs. In GLM, `#include "URL"` reads a URL, and a relative `#include` in a model read from a URL is read relative to that URL.
+- Modules: `module NAME @ "URL";` installs a module that is not installed from a git repository, a GitHub repository or branch (`https://github.com/OWNER/REPO/tree/BRANCH`), an archive, or a wheel, with `pip`; the URL of a `.py` file is loaded as the Python module `NAME.py`. The URL must be in double quotes.
+- Data files: module packages that find their files with `arras.folders.findfile()`, such as the weather files of `climate`, read a URL in place of a file name.
+- Projects: the *Download…* button of the Project tab, `arras -P URL`, and `Workspace.download()` create a project from a zip or tar archive, a GitHub repository or folder, or one model. *Import URL…* downloads a file into a project folder.
+
+GitHub file pages (`https://github.com/OWNER/REPO/blob/BRANCH/PATH`) are read as their raw files. A downloaded model or module can run code, so read only URLs you trust. `ARRAS_URL_ACCESS=0` turns URL access off; `ARRAS_URL_TIMEOUT` and `ARRAS_URL_MAXSIZE` set the timeout (60 s) and the largest download (256 MiB).
+
 ## `gridlabd` modules supported in Arras Energy
 
-Some widely-used `gridlabd` modules are ported to Python packages. A model loads one as `gridlabd` does (with `module NAME;` in GLM or the `module` key in JSON) and its objects work in `arras.Runner` simulations. They are installed in `arras` using their own distributions named `arras-NAME`, in the repositories `arras-energy/arras-NAME`. When a model loads a module that no installed package provides, `arras` looks for the repository `arras-energy/arras-NAME` and, if it exists, installs it with `pip` into the current Python environment, so the first run that loads it needs network access (set `ARRAS_MODULE_INSTALL=0` to turn this off; see `arras.model.install_module()`). Users can also install a module's distribution ahead of time, i.e., using the commands
+Some widely-used `gridlabd` modules are ported to Python packages. A model loads one as `gridlabd` does (with `module NAME;` in GLM or the `module` key in JSON) and its objects work in `arras.Runner` simulations. They are installed in `arras` using their own distributions named `arras-NAME`, in the repositories `arras-energy/arras-NAME`. When a model loads a module that no installed package provides, `arras` looks for the repository `arras-energy/arras-NAME` and, if it exists, installs it with `pip` into the current Python environment, so the first run that loads it needs network access (set `ARRAS_MODULE_INSTALL=0` to turn this off; see `arras.model.install_module()`). A model can name another place to install a module from with `module NAME @ "URL";` (see [URLs](#urls)). Users can also install a module's distribution ahead of time, i.e., using the commands
 
 ```bash
 pip install "arras-assert @ git+https://github.com/arras-energy/arras-assert"
