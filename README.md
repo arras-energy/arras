@@ -4,7 +4,7 @@
 
 # Welcome
 
-[Arras Energy](https://www.arras.energy/) is a release of [HiPAS GridLAB-D](https://github.com/slacgismo/hipas-gridlabd) supported by the Linux Foundation under LF Energy. [GridLAB-D](https://www.gridlabd.org/) was developed at Pacific Northwest National Laboratory with funding from the US Department of Energy.
+[Arras Energy](https://www.arras.energy/) is a Python port of [HiPAS GridLAB-D](https://github.com/slacgismo/hipas-gridlabd) developed at SLAC National Accelerator Laboratory with funding from the California Energy Commission and supported by the Linux Foundation as an LF Energy project. [GridLAB-D](https://www.gridlabd.org/) was developed at Pacific Northwest National Laboratory with funding from the US Department of Energy.
 
 ## Documentation
 
