@@ -51,10 +51,12 @@ def test_constants():
     assert SIMULATIONMODE == {"INIT":0, "EVENT":1, "DELTA":2, "DELTA_ITER":3, "ERROR":255}
 
 def test_solver_table():
-    assert list(SOLVERS) == ["init", "precommit", "presync", "sync", "postsync",
+    assert list(SOLVERS) == ["preinit", "init", "precommit", "presync", "sync", "postsync",
         "commit", "term", "clockupdate", "deltamode_desired", "preupdate",
         "interupdate", "deltaclockupdate", "postupdate"]
     assert SOLVERS["term"] == ("on_term", "term")
+    assert SOLVERS["preinit"] == ("on_preinit",)
+    assert SOLVERS["init"] == ("on_init", "postinit", "on_postinit")
     assert SOLVERS["clockupdate"] == ("clock_update",)
     assert SOLVERS["deltaclockupdate"] == ("deltaClockUpdate",)
 
@@ -189,7 +191,18 @@ def test_constructor_solver_errors():
         Module("powerflow", bogus=lambda: None)
     with pytest.raises(ModuleError, match="not callable"):
         Module("powerflow", sync="text")
+    with pytest.raises(ModuleError, match="solvers 'init' and 'postinit' name the same hook 'init'"):
+        Module("powerflow", init=lambda: True, postinit=lambda: True)
     assert not Module.registry
+
+def test_init_aliases():
+    f, g = (lambda: True), (lambda: True)
+    m = Module("powerflow", on_init=f, preinit=g)
+    assert m.solvers == {"init": f, "preinit": g}
+    assert m.get_solver("postinit") is f and m.get_solver("on_postinit") is f
+    assert m.get_solver("on_preinit") is g
+    m.set_solver("postinit", None)
+    assert not m.has_solver("init")
 
 #
 # Event-mode dispatchers
@@ -208,11 +221,31 @@ def test_initall_failure(caplog):
     Module("b", init=Recorder(log, "b")("init", True))
     with caplog.at_level(logging.ERROR):
         assert Module.initall() is False
-    assert "module a on_init() failed" in caplog.text
+    assert "module a on_postinit() failed" in caplog.text
     assert [x[0] for x in log] == ["a"]
 
 def test_initall_empty():
     assert Module.initall() is True
+    assert Module.preinitall() is True
+    assert Module.postinitall() is True
+
+def test_preinitall_postinitall(caplog):
+    log = []
+    Module("a", preinit=Recorder(log, "a")("preinit", True), postinit=Recorder(log, "a")("postinit", True))
+    Module("b", init=Recorder(log, "b")("postinit", True))
+    Module("c", preinit=Recorder(log, "c")("preinit", 1))
+    assert Module.preinitall() is True
+    assert log == [("a", "preinit", ()), ("c", "preinit", ())]
+    log.clear()
+    assert Module.postinitall() is True
+    assert log == [("a", "postinit", ()), ("b", "postinit", ())]
+    Module("d", preinit=Recorder(log, "d")("preinit", False))
+    Module("e", preinit=Recorder(log, "e")("preinit", True))
+    log.clear()
+    with caplog.at_level(logging.ERROR):
+        assert Module.preinitall() is False
+    assert "module d on_preinit() failed" in caplog.text
+    assert [x[0] for x in log] == ["a", "c", "d"]
 
 @pytest.mark.parametrize("hook,dispatch", [
     ("precommit", Module.precommitall),

@@ -624,6 +624,23 @@ def test_module_order():
         "sync", "m.sync", "m.postsync", "postsync", "commit", "m.commit", "m.clockupdate", "finalize", "m.term"]
     assert ("m.sync", START) in LOG and ("m.clockupdate", START + 1) in LOG
 
+def test_module_init_order():
+    Module("m", preinit=logger("m.preinit", True), postinit=logger("m.postinit", True))
+    Module("n", on_init=logger("n.init", True))
+    model = make('''
+object thing { name "a"; on_init "python:test_runner.init_defer_once"; }
+object thing { name "b"; on_init "python:test_runner.log_init"; }
+''', stop="2020-01-01 00:00:00 UTC")
+    runner = Runner(model=model)
+    assert runner.returncode == exitcodes.SUCCESS, runner.stderr
+    assert [x[0] if len(x) == 1 else x[1] for x in LOG] == ["m.preinit", "a", "b", "a", "m.postinit", "n.init"]
+
+def test_module_preinit_failure_skips_objects():
+    Module("m", preinit=lambda: False)
+    runner = Runner(model=make('object thing { name "a"; on_init "python:test_runner.log_init"; }'))
+    assert runner.returncode == exitcodes.INIERR
+    assert not LOG
+
 def test_module_events():
     Module("m", sync=lambda t: t + H // 2)
     model = make('object thing { name "a"; on_sync "python:test_runner.log_sync"; }', stop="2020-01-01 01:00:00 UTC")
@@ -639,8 +656,10 @@ def test_module_events():
     ({"presync": lambda t: TS_INVALID}, exitcodes.RUNERR, "module on_presync failed"),
     ({"postsync": lambda t: t - 1}, exitcodes.RUNERR, "module on_postsync returned 1577836799, before the clock"),
     ({"sync": lambda t: True}, exitcodes.RUNERR, "module on_sync failed: ModuleError"),
-    ({"init": lambda: False}, exitcodes.INIERR, "module initialization failed"),
-    ({"init": lambda: 1/0}, exitcodes.INIERR, "module on_init failed: ZeroDivisionError"),
+    ({"init": lambda: False}, exitcodes.INIERR, "module initialization failed (postinit)"),
+    ({"init": lambda: 1/0}, exitcodes.INIERR, "module on_postinit failed: ZeroDivisionError"),
+    ({"preinit": lambda: False}, exitcodes.INIERR, "module initialization failed (preinit)"),
+    ({"preinit": lambda: 1/0}, exitcodes.INIERR, "module on_preinit failed: ZeroDivisionError"),
     ({"commit": lambda t: False}, exitcodes.RUNERR, "model commit failed"),
     ({"precommit": lambda t: 0}, exitcodes.RUNERR, "module on_precommit failed"),
     ({"precommit": lambda t: TS_INVALID}, exitcodes.RUNERR, "module on_precommit failed"),
@@ -738,6 +757,19 @@ def on_term(t):
     test_runner.LOG.append(("term", t))
 """
 
+PYMOD_INIT = """
+import test_runner
+def on_preinit(t):
+    test_runner.LOG.append(("preinit", t))
+    return True
+def on_init(t):
+    test_runner.LOG.append(("init", t))
+    return True
+def on_postinit(t):
+    test_runner.LOG.append(("postinit", t))
+    return True
+"""
+
 def pymodel(name, stop="2020-01-01 00:30:00 UTC"):
     return make(f"module {name};", stop=stop)
 
@@ -751,6 +783,15 @@ def test_python_module(tmp_path, monkeypatch):
     assert [t for e, t in LOG if e == "sync"] == [START, START+1800]
     assert "VERBOSE [INIT]: python module 'pymod_events' loaded ok" in runner.stderr
     assert Module.find("pymod_events").has_solver("on_sync")
+
+def test_python_module_init_order(tmp_path, monkeypatch):
+    (tmp_path / "pymod_init.py").write_text(PYMOD_INIT)
+    monkeypatch.chdir(tmp_path)
+    model = make('module pymod_init;\nobject thing { name "a"; on_init "python:test_runner.log_init"; }', stop="2020-01-01 00:00:00 UTC")
+    runner = Runner(model=model)
+    assert runner.returncode == exitcodes.SUCCESS, runner.stderr
+    assert LOG == [("preinit", START), ("init", "a", START), ("postinit", START)]
+    assert runner.stderr == ["WARNING [INIT]: pymod_init.py: on_init and on_postinit are both defined; on_postinit is used"]
 
 def test_python_module_pythonpath(tmp_path):
     folder = tmp_path / "lib"
@@ -785,6 +826,8 @@ def test_python_module_skipped(tmp_path, monkeypatch):
     ("def on_sync(t):\n    return 'later'\n", exitcodes.RUNERR, "python {name}.on_sync(1577836800) returned an invalid type (expected int)"),
     ("def on_init(t):\n    return False\n", exitcodes.INIERR, "python {name}.on_init(1577836800) returned False"),
     ("def on_init(t):\n    raise ValueError('x')\n", exitcodes.INIERR, "python {name}.on_init(1577836800) failed: ValueError: x"),
+    ("def on_preinit(t):\n    return 0\n", exitcodes.INIERR, "python {name}.on_preinit(1577836800) returned False"),
+    ("def on_postinit(t):\n    raise ValueError('x')\n", exitcodes.INIERR, "python {name}.on_postinit(1577836800) failed: ValueError: x"),
     ("def on_commit(t):\n    return 0\n", exitcodes.RUNERR, "python {name}.on_commit(1577836800) returned False"),
     ("def on_precommit(t):\n    return False\n", exitcodes.RUNERR, "python {name}.on_precommit(1577836800) returned False"),
     ("def on_precommit(t):\n    return True\n", exitcodes.SUCCESS, "simulation ended"),
