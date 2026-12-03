@@ -25,7 +25,8 @@ All `POST` requests must carry the header `X-Arras: 1` and a JSON body
     `/api/exit/beacon`), `root`, `home`, `tools`
     (`arras.editor.servers.TOOLS`), `folders` (`arras.editor.project.FOLDERS`),
     `model_formats`, `text_formats`, `editors` (`Editor.to_dict()` of each
-    installed module editor), `installs` (whether module installs are on)
+    installed module editor), `installs` (whether module installs are on),
+    `urls` (whether URL access is on, `arras.urls.enabled()`)
   - `GET /api/about?project=NAME`: `{"application", "project", "modules"}`
     for the About box (decision 16.26): `application` is `about("arras")`
     (`distribution`, `version`, `license`, `copyright`, `summary`,
@@ -41,6 +42,11 @@ All `POST` requests must carry the header `X-Arras: 1` and a JSON body
     the subfolders that are projects
   - `GET /api/projects`: `{"projects": [record, ...]}`
   - `POST /api/projects/new`: `{"name", "description"?}` -> project
+  - `POST /api/projects/download`: `{"url", "name"?, "description"?,
+    "reuse"?}` -> the new project, downloaded from an archive, a GitHub
+    repository or folder, or a `.glm` or `.json` model
+    (`Workspace.download()`, decision 16.27); with `reuse`, the project
+    already downloaded from `url`, if there is one
   - `GET /api/projects/<name>`: project (`Project.to_dict()`; each file of
     `models` also has `modules`, the modules it uses, `editors`, the modules
     whose editors open it, and `missing`, the modules no installed
@@ -54,14 +60,17 @@ All `POST` requests must carry the header `X-Arras: 1` and a JSON body
   - `POST /api/projects/<name>/copy`: `{"new"}` -> the new project
   - `POST /api/projects/<name>/delete`: `{"confirm": name}` -> `{"deleted": name}`
   - `POST /api/projects/<name>/active`: `{"model"?, "module"?}` -> project
-  - `POST /api/projects/<name>/modules/add`: `{"module"}` -> project (installs
-    the module's distribution when it is missing and installs are on;
-    creates the active model `models/NAME.glm` when the project has none)
+  - `POST /api/projects/<name>/modules/add`: `{"module", "url"?}` -> project
+    (installs the module's distribution when it is missing and installs
+    are on, from `url` when it is given, which the record keeps in
+    `module_urls`, decision 16.28; creates the active model
+    `models/NAME.glm` when the project has none)
   - `POST /api/projects/<name>/modules/import`: `{"module"}` -> project:
     make a module of the project (one its record lists or its active model
     uses) available, installing its distribution when it is missing and
-    installs are on, without changing the record or the active module; the
-    page calls it for each module of the project when it loads the project
+    installs are on (from the record's `module_urls` URL, if any), without
+    changing the record or the active module; the page calls it for each
+    module of the project when it loads the project
   - `POST /api/projects/<name>/modules/remove`: `{"module", "confirm"?}` ->
     `{"confirm": true, "objects": {file: [names]}}` when objects need the
     module and `confirm` is not set; otherwise project, after deleting them
@@ -73,6 +82,10 @@ All `POST` requests must carry the header `X-Arras: 1` and a JSON body
     (stops the project's editors)
   - `POST /api/projects/<name>/upload`: form fields `folder`, `overwrite`?,
     files `file` (one or more) -> project
+  - `POST /api/projects/<name>/import`: `{"folder", "url", "file"?,
+    "overwrite"?}` -> project, after downloading the file at `url` into
+    `folder` as `file` (default the URL's file name;
+    `Project.import_url()`, decision 16.28)
   - `POST /api/projects/<name>/rename`: `{"folder", "file", "new"}` -> project
   - `POST /api/projects/<name>/remove`: `{"folder", "file"}` -> project
   - `GET /api/projects/<name>/file/<folder>/<file>`: the file (download)
@@ -83,7 +96,7 @@ All `POST` requests must carry the header `X-Arras: 1` and a JSON body
   - `POST /api/projects/<name>/text/save`: `{"folder", "file", "text"}` -> project
   - `POST /api/projects/<name>/text/check`: `{"folder", "file"}` -> `{"ok",
     "objects", "modules", "problems", "error"}` (`arras.editor._check`)
-  - `POST /api/modules/install`: `{"module"}` -> `{"installed": bool, "editors"}`
+  - `POST /api/modules/install`: `{"module", "url"?}` -> `{"installed": bool, "editors"}`
   - `POST /api/editor/open`: `{"project", "module", "file"?, "parent"?}`
     (`file` default the active model; `parent` the page origin) -> `{"url",
     "embed_url", "embeds", "port", "module", "title", "file"}`
@@ -127,6 +140,8 @@ import urllib.parse
 import importlib.metadata
 
 from flask import Flask, Response, jsonify, redirect, request, send_from_directory, abort
+
+import arras.urls
 
 from arras.editor import (Editor, EditorError, PROTOCOL, editors, editors_for, model_modules,
     module_info, set_globals, remove_module)
@@ -423,7 +438,7 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
         return jsonify(application="arras", version=_version(), protocol=PROTOCOL, exit_token=exit_token, root=workspace().root,
             home=os.path.expanduser("~"), tools=TOOLS, folders=FOLDERS, model_formats=model_formats(editors_now),
             text_formats=TEXT_FORMATS, editors=[x.to_dict() for x in editors_now.values()],
-            installs=Model.module_installer is not None)
+            installs=Model.module_installer is not None, urls=arras.urls.enabled())
 
     @app.get("/api/about")
     def about_page():
@@ -484,6 +499,16 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
         project = workspace().create(data["name"], str(data.get("description", "")))
         return jsonify(project_dict(project))
 
+    @app.post("/api/projects/download")
+    def download_project():
+        data = body()
+        name = str(data.get("name") or "").strip() or None
+        description = data.get("description")
+        project = workspace().download(str(data["url"]), name,
+            None if description is None or str(description).strip() == "" else str(description),
+            reuse=bool(data.get("reuse")))
+        return jsonify(project_dict(project))
+
     @app.get("/api/projects/<name>")
     def get_project(name):
         return jsonify(project_dict(workspace().get(name)))
@@ -530,9 +555,10 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
             project.update(**fields)
         return jsonify(project_dict(project))
 
-    def install(module:str) -> bool:
+    def install(module:str, url:str|None=None) -> bool:
         """Install the distribution of `module` when no installed one provides
-        it; True when it was installed now (`ProjectError` when it cannot be)"""
+        it, from `url` when it is given; True when it was installed now
+        (`ProjectError` when it cannot be)"""
         from arras.model import Model, ModelError # pylint: disable=import-outside-toplevel
         if _module_installed(module):
             return False
@@ -540,21 +566,39 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
         if installer is None:
             raise ProjectError(f"no installed distribution provides module '{module}', and module installs are turned off")
         try:
-            if not installer(module):
-                raise ProjectError(f"no distribution of module '{module}' was found (arras-{module})")
+            if not (installer(module) if url is None else installer(module, url)):
+                raise ProjectError(f"no distribution of module '{module}' was found ("
+                    + (f"arras-{module})" if url is None else f"from {url})"))
         except ModelError as err:
             raise ProjectError(str(err)) from err
         return True
 
+    def module_url(data:dict) -> str|None:
+        """The `url` of a module request, or `None`"""
+        url = str(data.get("url") or "").strip()
+        if not url:
+            return None
+        if not arras.urls.is_url(url[4:] if url.startswith("git+") else url):
+            raise ProjectError(f"'{url}' is not an http, https, or git+ URL")
+        if arras.urls.extension(url) == ".py":
+            raise ProjectError(f"'{url}' is a Python file: load it in the model with module NAME @ \"URL\";")
+        return url
+
     @app.post("/api/projects/<name>/modules/add")
     def module_add(name):
-        module = check_name(str(body()["module"]).strip(), "module name")
+        data = body()
+        module = check_name(str(data["module"]).strip(), "module name")
+        url = module_url(data)
         project = workspace().get(name)
-        install(module)
-        modules = [str(x) for x in project.record.get("modules") or []]
+        install(module, url)
+        record = project.record
+        modules = [str(x) for x in record.get("modules") or []]
         if module not in modules:
             modules.append(module)
-        project.update(modules=modules, module=module)
+        fields = {"modules": modules, "module": module}
+        if url is not None:
+            fields["module_urls"] = {**(record.get("module_urls") or {}), module: url}
+        project.update(**fields)
         ensure_model(project)
         return jsonify(project_dict(project))
 
@@ -565,7 +609,7 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
         data = project_dict(project)
         if module not in [x["name"] for x in data["modules"]]:
             raise ProjectError(f"module '{module}' is not a module of project '{name}'")
-        if not install(module):
+        if not install(module, (project.record.get("module_urls") or {}).get(module) or None):
             return jsonify(data)
         return jsonify(project_dict(project))
 
@@ -592,6 +636,9 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
                 remove_module(path, module, confirm=True)
         modules = [str(x) for x in project.record.get("modules") or [] if x != module]
         fields = {"modules": modules}
+        urls = project.record.get("module_urls") or {}
+        if module in urls:
+            fields["module_urls"] = {key: value for key, value in urls.items() if key != module}
         if project.record.get("module") == module:
             fields["module"] = None
         project.update(**fields)
@@ -636,6 +683,17 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
             raise ProjectError("no files uploaded")
         for item in files:
             project.write(folder, os.path.basename(item.filename or ""), item.read(), overwrite=overwrite)
+        return jsonify(project_dict(project))
+
+    @app.post("/api/projects/<name>/import")
+    def import_url(name):
+        data = body()
+        project = workspace().get(name)
+        folder, file = str(data["folder"]), str(data.get("file") or "").strip() or None
+        overwrite = bool(data.get("overwrite"))
+        if folder == "models" and file is not None and overwrite:
+            servers.stop(project.resolve("models", file))
+        project.import_url(folder, str(data["url"]), file, overwrite=overwrite)
         return jsonify(project_dict(project))
 
     @app.post("/api/projects/<name>/rename")
@@ -747,12 +805,14 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
     @app.post("/api/modules/install")
     def module_install():
         from arras.model import Model, ModelError # pylint: disable=import-outside-toplevel
-        module = str(body()["module"])
+        data = body()
+        module = str(data["module"])
+        url = module_url(data)
         installer = Model.module_installer
         if installer is None:
             raise ProjectError("module installs are turned off")
         try:
-            installed = bool(installer(module))
+            installed = bool(installer(module) if url is None else installer(module, url))
         except ModelError as err:
             raise ProjectError(str(err)) from err
         return jsonify(installed=installed, editors=[x.to_dict() for x in available().values()])

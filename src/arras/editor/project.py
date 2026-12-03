@@ -34,6 +34,45 @@ Examples
     >>> [p.name for p in ws.projects()], copy.record["name"]
     (['ieee13a', 'ieee13b'], 'ieee13b')
 
+Projects and files from URLs
+----------------------------
+
+`Workspace.download(url)` creates a project from an `http` or `https` URL
+(see `arras.urls`), and `Project.import_url(folder, url)` downloads a file
+into a project folder:
+
+    ws.download("https://github.com/OWNER/REPO/tree/main/ieee13")  # a folder of a GitHub repository
+    ws.download("https://example.com/studies/ieee13.zip")          # a project archive
+    ws.download("https://example.com/models/ieee13.glm")           # one model
+    project.import_url("data", "https://example.com/weather/CA-San_Francisco.tmy3")
+
+`download()` is expected to satisfy:
+
+1. A URL whose file ends in `.glm` or `.json` makes a new project with
+   that file in `models/` as the active model.
+2. A GitHub repository URL (`https://github.com/OWNER/REPO`, or
+   `.../tree/REF/PATH` for one folder of it) is downloaded as the zip
+   archive of the repository at `REF` (`arras.urls.github_archive()`).
+   Any other URL must be a zip or tar archive (`.zip`, `.tar.gz`, `.tgz`,
+   `.tar.bz2`, `.tar`; the archive type is read from its contents). When
+   all of an archive is in one folder, that folder is the project.
+3. A project folder that holds `arras-project.json` is copied whole, and
+   its record gets the new name. Otherwise a new project is created: the
+   files of its `models/`, `data/`, `runs/`, and `outputs/` folders go to
+   the same folders, the other `.glm` and `.json` files at its top go to
+   `models/`, and its other top files go to `data/`; deeper folders,
+   hidden files, and names that are not valid file names are skipped (and
+   logged).
+4. The project is named `name`, else for the URL (the repository, the
+   folder, or the file without its extension, with characters that names
+   cannot have replaced by `-`). The record's `source` is the URL, and its
+   `model` is set when the project has a model and the record names none.
+5. An archive with a member whose path is absolute or leaves the archive
+   folder (`..`), or a link that points outside it, is refused, as is one
+   with more than `MAX_FILES` files or more than `arras.urls.maxsize()`
+   bytes. Symbolic links in zip archives are skipped. Nothing is left in
+   the projects folder when a download fails.
+
 Caveats
 -------
 
@@ -50,9 +89,14 @@ import re
 import json
 import shutil
 import logging
+import tarfile
+import zipfile
 import datetime
+import tempfile
 import importlib.metadata
 from typing import Iterable
+
+import arras.urls
 
 _logger = logging.getLogger(__file__)
 
@@ -77,12 +121,20 @@ RECORD_FIELDS = {
     "modules": "modules added to the project on the page (16.15)",
     "model": "file name in `models/` of the active model (16.15)",
     "module": "the active module, whose editor edits the active model (16.15)",
+    "source": "URL the project was downloaded from (`Workspace.download()`, 16.27)",
+    "module_urls": "URLs that modules added on the page were installed from, by module (16.28)",
     }
 """Fields of the project record; `modules`, `model`, and `module` are set
 by the page and may be missing"""
 
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 """Allowed project and file names: letters, digits, `_`, `.`, `-`; no leading `.`"""
+
+MODEL_FORMATS = ("glm","json")
+"""Extensions of the model files that `Workspace.download()` puts in `models/`"""
+
+MAX_FILES = 10000
+"""Largest number of files in an archive that `Workspace.download()` accepts"""
 
 class ProjectError(Exception):
     """Invalid project name, path, or operation"""
@@ -95,6 +147,13 @@ def _version() -> str:
         return importlib.metadata.version("arras")
     except importlib.metadata.PackageNotFoundError:
         return "dev"
+
+def safe_name(text:str,default:str="project") -> str:
+    """`text` made into a valid project or file name: characters that names
+    cannot have become `-`, leading and trailing `-`, `.`, `_` are removed,
+    and the name is cut to 64 characters; `default` when nothing is left"""
+    name = re.sub(r"[^A-Za-z0-9_.-]+","-",text).strip("-._")[:64].rstrip("-._")
+    return name if NAME_PATTERN.match(name) else default
 
 def check_name(name:str,what:str="name") -> str:
     """Return `name` if it is a valid project or file name, else raise `ProjectError`"""
@@ -227,6 +286,33 @@ class Project:
             fh.write(data)
         self.update()
         return path
+
+    def import_url(self,folder:str,url:str,name:str|None=None,overwrite:bool=False) -> str:
+        """Download the file at `url` into `folder` as `name` (default: the
+        last segment of the URL path); returns its path (16.28)
+
+        Exceptions
+        ----------
+
+          - `ProjectError`: `url` is not an `http` or `https` URL, the name
+            is not valid, the file exists and `overwrite` is false, or the
+            download fails (`arras.urls.fetch()`)
+        """
+        url = str(url).strip()
+        if not arras.urls.is_url(url):
+            raise ProjectError(f"'{url}' is not an http or https URL")
+        name = name or arras.urls.basename(url)
+        if not name:
+            raise ProjectError(f"'{url}' does not name a file: give the file name")
+        path = self.resolve(folder,name)
+        if os.path.exists(path) and not overwrite:
+            raise ProjectError(f"'{folder}/{name}' already exists")
+        try:
+            data = arras.urls.fetch(url)
+        except arras.urls.UrlError as err:
+            raise ProjectError(str(err)) from err
+        _logger.info("downloaded %s to %s",url,path)
+        return self.write(folder,name,data,overwrite=overwrite)
 
     def rename(self,folder:str,name:str,new:str) -> str:
         """Rename file `name` in `folder` to `new`; returns the new path"""
@@ -363,3 +449,195 @@ class Workspace:
         project = self.get(name)
         shutil.rmtree(project.path)
         _logger.info("deleted project %s",project.path)
+
+    def download(self,url:str,name:str|None=None,description:str|None=None,
+            reuse:bool=False) -> Project:
+        """Create a project from the archive, repository, or model at `url`
+        (16.27; see the module documentation for the rules)
+
+        Arguments
+        ---------
+
+          - `url`: `http` or `https` URL of a zip or tar archive, a GitHub
+            repository or folder, or a `.glm` or `.json` model
+          - `name`: project name (default: a name made from the URL)
+          - `description`: description of a new project (default
+            "Downloaded from URL"); a copied project keeps its own unless
+            this is given
+          - `reuse`: when the project exists and was downloaded from the
+            same URL, return it instead of raising `ProjectError`
+
+        Exceptions
+        ----------
+
+          - `ProjectError`: `url` is not a URL, the name is not valid, the
+            project exists, the download fails, the file is not an archive,
+            the archive is not safe or too large, or the folder of a GitHub
+            folder URL is not in the archive
+        """
+        # pylint: disable=too-many-locals,too-many-branches,too-many-statements
+        url = str(url).strip()
+        if not arras.urls.is_url(url):
+            raise ProjectError(f"'{url}' is not an http or https URL")
+        github = arras.urls.github_archive(url)
+        ext = arras.urls.extension(url)
+        if github is not None:
+            source,folder,default = github
+        else:
+            source,folder = url,""
+            default = arras.urls.basename(url)
+            default = default[:-len(ext)] if ext and default.lower().endswith(ext) else default
+        name = check_name(name or safe_name(default),"project name")
+        path = os.path.join(self.root,name)
+        if os.path.exists(path):
+            if reuse and os.path.isfile(os.path.join(path,RECORD)) \
+                    and Project(path).record.get("source") == url:
+                return Project(path)
+            raise ProjectError(f"'{name}' already exists in {self.root}")
+        given = description is not None
+        description = description if given else f"Downloaded from {url}"
+        if github is None and ext[1:] in MODEL_FORMATS:
+            try:
+                data = arras.urls.fetch(url)
+            except arras.urls.UrlError as err:
+                raise ProjectError(str(err)) from err
+            project = self.create(name,description)
+            model = safe_name(arras.urls.basename(url),f"model{ext}")
+            project.write("models",model,data)
+            project.update(source=url,model=model)
+            _logger.info("downloaded project %s from %s",project.path,url)
+            return project
+        temp = tempfile.mkdtemp(prefix=".download-",dir=self.root) # hidden: not listed as a project
+        try:
+            archive = os.path.join(temp,"archive")
+            try:
+                arras.urls.download(source,archive)
+            except arras.urls.UrlError as err:
+                raise ProjectError(str(err)) from err
+            tree = os.path.join(temp,"tree")
+            _extract(archive,tree,url)
+            top = _top(tree)
+            if folder:
+                top = os.path.join(top,*folder.split("/"))
+                if ".." in folder.split("/") or not os.path.isdir(top):
+                    raise ProjectError(f"the archive of '{url}' has no folder '{folder}'")
+            if os.path.isfile(os.path.join(top,RECORD)):
+                project = self._copy_project(top,path,url,name)
+                if given or not project.record.get("description"):
+                    project.update(description=description)
+            else:
+                project = self.create(name,description)
+                _fill(project,top)
+            fields = {"source":url}
+            model = project.active_model()
+            if model is not None and not project.record.get("model"):
+                fields["model"] = model
+            project.update(**fields)
+        except BaseException:
+            shutil.rmtree(path,ignore_errors=True) # created here: it did not exist before
+            raise
+        finally:
+            shutil.rmtree(temp,ignore_errors=True)
+        _logger.info("downloaded project %s from %s",project.path,url)
+        return project
+
+    @staticmethod
+    def _copy_project(top:str,path:str,url:str,name:str) -> Project:
+        """Copy a downloaded project folder `top` to `path` as project `name`"""
+        shutil.copytree(top,path,symlinks=True)
+        project = Project(path)
+        try:
+            data = project.record
+        except ProjectError as err:
+            raise ProjectError(f"the project of '{url}' has an unreadable {RECORD}: {err}") from err
+        now = _now()
+        data.update(application="arras",name=name,modified=now)
+        data.setdefault("created",now)
+        project._write_record(data) # pylint: disable=protected-access
+        project.folders()
+        return project
+
+def _member_path(name:str,url:str) -> str|None:
+    """Safe relative path of an archive member, `None` for the archive folder itself"""
+    parts = [x for x in name.replace("\\","/").split("/") if x not in ("",".")]
+    if name.startswith(("/","\\")) or re.match(r"[A-Za-z]:",name) or ".." in parts:
+        raise ProjectError(f"the archive of '{url}' is not safe: "
+            f"member '{name}' is outside the archive folder")
+    return "/".join(parts) or None
+
+def _extract(archive:str,dest:str,url:str):
+    """Extract a zip or tar archive into `dest`, refusing unsafe or too large archives"""
+    limit = arras.urls.maxsize()
+    os.makedirs(dest)
+    if zipfile.is_zipfile(archive):
+        with zipfile.ZipFile(archive) as zf:
+            members = zf.infolist()
+            if len(members) > MAX_FILES:
+                raise ProjectError(f"the archive of '{url}' has more than {MAX_FILES} files")
+            if sum(x.file_size for x in members) > limit:
+                raise ProjectError(f"the archive of '{url}' holds more than {limit} bytes")
+            for info in members:
+                rel = _member_path(info.filename,url)
+                if rel is None:
+                    continue
+                target = os.path.join(dest,*rel.split("/"))
+                if info.is_dir():
+                    os.makedirs(target,exist_ok=True)
+                    continue
+                if (info.external_attr >> 16) & 0o170000 == 0o120000:
+                    _logger.info("%s: symbolic link '%s' skipped",url,info.filename)
+                    continue
+                os.makedirs(os.path.dirname(target),exist_ok=True)
+                with zf.open(info) as src,open(target,"wb") as out:
+                    shutil.copyfileobj(src,out)
+        return
+    if not tarfile.is_tarfile(archive):
+        raise ProjectError(f"'{url}' is not a zip or tar archive, a GitHub repository, "
+            "or a .glm or .json model")
+    try:
+        with tarfile.open(archive) as tf:
+            members = tf.getmembers()
+            if len(members) > MAX_FILES:
+                raise ProjectError(f"the archive of '{url}' has more than {MAX_FILES} files")
+            if sum(x.size for x in members if x.isfile()) > limit:
+                raise ProjectError(f"the archive of '{url}' holds more than {limit} bytes")
+            for member in members:
+                _member_path(member.name,url)
+            tf.extractall(dest,filter="data")
+    except (tarfile.TarError,OSError) as err:
+        raise ProjectError(f"the archive of '{url}' cannot be extracted: {err}") from err
+
+def _top(tree:str) -> str:
+    """The folder of an extracted archive that holds the project: its only
+    folder when it holds nothing else"""
+    entries = [x for x in os.listdir(tree) if not x.startswith(".")]
+    if len(entries) == 1 and os.path.isdir(os.path.join(tree,entries[0])):
+        return os.path.join(tree,entries[0])
+    return tree
+
+def _fill(project:Project,top:str):
+    """Copy the files of folder `top` into the folders of `project` (rule 3)"""
+    def copy(src:str,folder:str,name:str):
+        if not NAME_PATTERN.match(name):
+            _logger.info("%s skipped: not a valid file name",src)
+            return
+        shutil.copyfile(src,project.resolve(folder,name))
+    for entry in sorted(os.listdir(top)):
+        src = os.path.join(top,entry)
+        if entry.startswith(".") or os.path.islink(src):
+            continue
+        if os.path.isdir(src):
+            if entry not in FOLDERS:
+                _logger.info("%s skipped: not a project folder",src)
+                continue
+            for name in sorted(os.listdir(src)):
+                item = os.path.join(src,name)
+                if name.startswith(".") or os.path.islink(item):
+                    continue
+                if os.path.isdir(item):
+                    _logger.info("%s skipped: folders in %s/ are not used",item,entry)
+                    continue
+                copy(item,entry,name)
+        elif os.path.isfile(src):
+            model = os.path.splitext(entry)[1][1:].lower() in MODEL_FORMATS
+            copy(src,"models" if model else "data",entry)
