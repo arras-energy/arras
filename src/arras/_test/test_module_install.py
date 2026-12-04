@@ -58,7 +58,7 @@ def test_install(commands, caplog):
     url = "https://github.com/arras-energy/arras-demo"
     assert [args for args, _ in run.calls] == [
         ["git", "ls-remote", "--exit-code", url, "HEAD"],
-        [sys.executable, "-m", "pip", "install", "--quiet", f"arras-demo @ git+{url}"],
+        [sys.executable, "-m", "pip", "install", "--quiet", "--no-deps", f"arras-demo @ git+{url}"],
     ]
     assert all(kwargs["env"]["GIT_TERMINAL_PROMPT"] == "0" for _, kwargs in run.calls)
     assert run.calls[0][1]["timeout"] == arras.model.MODULE_SEARCH_TIMEOUT
@@ -112,6 +112,71 @@ def test_pip_not_run(commands):
     commands(installed=arras.model.subprocess.TimeoutExpired("pip", 600))
     with pytest.raises(ModelError, match="cannot install arras-demo .*: TimeoutExpired:"):
         install_module("demo")
+
+@pytest.fixture
+def installed(monkeypatch):
+    """Stand-in installed metadata: `requires` maps a distribution to its
+    requirements once `pip` has installed it; `present` lists
+    distributions installed before"""
+    state = {"requires": {}, "present": set(), "done": set()}
+    def requires(name):
+        if name not in state["done"]:
+            raise arras.model.importlib.metadata.PackageNotFoundError(name)
+        return state["requires"].get(name)
+    def distribution(name):
+        if name not in state["present"] | state["done"]:
+            raise arras.model.importlib.metadata.PackageNotFoundError(name)
+        return name
+    monkeypatch.setattr(arras.model.importlib.metadata, "requires", requires)
+    monkeypatch.setattr(arras.model.importlib.metadata, "distribution", distribution)
+    return state
+
+def pip_stand_in(installed, calls, fails=None):
+    """Stand-in for `subprocess.run`: `git` finds the repository, and
+    `pip install --no-deps REQ` marks the distribution of REQ installed;
+    `pip` fails for the requirement `fails`"""
+    def run(args, **_):
+        calls.append(args)
+        if args[0] != "git" and args[5] == "--no-deps":
+            installed["done"].add(arras.model._requirement_name(args[6]))
+        failed = fails is not None and fails in args
+        return types.SimpleNamespace(returncode=1 if failed else 0, stdout="",
+            stderr=f"ERROR: no {fails}\n" if failed else "")
+    return run
+
+def test_install_dependencies(monkeypatch, installed):
+    calls = []
+    monkeypatch.setattr(arras.model.subprocess, "run", pip_stand_in(installed, calls))
+    installed["present"] = {"arras-tape"}
+    installed["requires"] = {
+        "arras-demo": ["arras @ git+https://github.com/arras-energy/arras",
+            "arras-other @ git+https://github.com/arras-energy/arras-other",
+            "arras-tape @ git+https://github.com/arras-energy/arras-tape",
+            "numpy", "pytest; extra == 'test'", "tzdata; sys_platform == 'win32'"],
+        "arras-other": ["arras @ git+https://github.com/arras-energy/arras", "scipy>=1.13",
+            "arras-demo @ git+https://github.com/arras-energy/arras-demo"],
+    }
+    assert install_module("demo") is True
+    pip = [sys.executable, "-m", "pip", "install", "--quiet"]
+    assert calls[1:] == [
+        pip + ["--no-deps", "arras-demo @ git+https://github.com/arras-energy/arras-demo"],
+        pip + ["--no-deps", "arras-other @ git+https://github.com/arras-energy/arras-other"],
+        pip + ["scipy>=1.13"],
+        pip + ["numpy", "tzdata; sys_platform == 'win32'"],
+    ] # arras is kept, the installed arras-tape is kept, the extra is skipped, no cycle
+
+def test_install_dependency_fails(monkeypatch, installed):
+    calls = []
+    monkeypatch.setattr(arras.model.subprocess, "run", pip_stand_in(installed, calls, fails="numpy"))
+    installed["requires"] = {"arras-demo": ["numpy"]}
+    with pytest.raises(ModelError, match="cannot install arras-demo .*: ERROR: no numpy$"):
+        install_module("demo")
+    assert len(calls) == 3
+
+@pytest.mark.parametrize("requirement,name", [("arras-Demo @ git+https://x", "arras-demo"),
+    ("Py_Power.x>=1", "py-power-x"), ("numpy; python_version>'3'", "numpy"), ("", ""), ("@x", "")])
+def test_requirement_name(requirement, name):
+    assert arras.model._requirement_name(requirement) == name
 
 def test_default_installer(monkeypatch):
     assert Model.module_installer is None # turned off for the tests by conftest.py

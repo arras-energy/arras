@@ -470,8 +470,9 @@ def install_module(name:str, url:str|None=None) -> bool:
     module names made of letters, digits, and `_`, not starting with a
     digit, are looked for. Each name (and URL) is looked for once per
     process: later calls return the first result (or raise the first error
-    again). An `arras` that is already installed satisfies the
-    distribution's dependency on `arras`, so `pip` does not replace it.
+    again). The distribution's dependencies are installed with it, and so
+    are theirs, except `arras`: the running `arras` (editable or not) is
+    kept (decision 6.17).
 
     Arguments
     ---------
@@ -522,23 +523,78 @@ def install_module(name:str, url:str|None=None) -> bool:
     return _pip_install(name, key, url, f"arras-{name} @ git+{url}", env)
 
 def _pip_install(name:str, key:str, url:str, requirement:str, env:dict) -> bool:
-    """Install `requirement` with `pip` for `install_module()`"""
+    """Install `requirement` and its dependencies with `pip` for `install_module()`"""
     # pylint: disable=too-many-arguments,too-many-positional-arguments
     _logger.warning("module '%s' is not installed; installing arras-%s from %s", name, name, url)
-    try:
-        result = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet",
-            requirement], env=env, capture_output=True, text=True,
-            timeout=MODULE_INSTALL_TIMEOUT, check=False)
-        error = None if result.returncode == 0 else \
-            ((result.stderr.strip().splitlines() or ["pip failed"])[-1])
-    except (OSError, subprocess.TimeoutExpired) as err:
-        error = f"{type(err).__name__}: {err}"
+    error = _install_distribution(requirement, env, set())
     if error is not None:
         _installs[key] = f"module '{name}': cannot install arras-{name} from {url}: {error}"
         raise ModelError(_installs[key])
     importlib.invalidate_caches()
     _installs[key] = True
     return True
+
+def _requirement_name(requirement:str) -> str:
+    """Normalized distribution name of a requirement (PEP 503), or `""`"""
+    match = re.match(r"\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)", requirement)
+    return re.sub(r"[-_.]+", "-", match.group(1)).lower() if match else ""
+
+def _is_installed(name:str) -> bool:
+    """Whether the distribution `name` is installed"""
+    try:
+        importlib.metadata.distribution(name)
+    except importlib.metadata.PackageNotFoundError:
+        return False
+    return True
+
+def _pip(args:list[str], env:dict) -> str|None:
+    """Run `pip install --quiet ARGS`; the error, or `None` when it succeeded"""
+    try:
+        result = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", *args],
+            env=env, capture_output=True, text=True, timeout=MODULE_INSTALL_TIMEOUT, check=False)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        return f"{type(err).__name__}: {err}"
+    return None if result.returncode == 0 else \
+        ((result.stderr.strip().splitlines() or ["pip failed"])[-1])
+
+def _install_distribution(requirement:str, env:dict, done:set[str]) -> str|None:
+    """Install `requirement` and its dependencies, except `arras` (decision 6.17)
+
+    The distribution is installed with `--no-deps`, so that `pip` does not
+    replace the running `arras` (an editable one included) when it
+    resolves the distribution's `arras @ git+...` requirement. Its
+    requirements are then read from its installed metadata: a requirement
+    with a URL (`NAME @ URL`, such as another module distribution) that is
+    not installed yet is installed the same way, and the others (numpy,
+    scipy, ...) are installed together with their own dependencies.
+    Requirements of extras are skipped; `pip` evaluates the other markers.
+    Returns the error, or `None`.
+    """
+    done.add(_requirement_name(requirement))
+    error = _pip(["--no-deps", requirement], env)
+    if error is not None:
+        return error
+    importlib.invalidate_caches()
+    try:
+        requires = importlib.metadata.requires(_requirement_name(requirement)) or []
+    except importlib.metadata.PackageNotFoundError: # a marker excluded it
+        requires = []
+    named = []
+    for item in requires:
+        spec, _, marker = item.partition(";")
+        dependency = _requirement_name(spec)
+        if not dependency or dependency == "arras" or dependency in done or "extra" in marker:
+            continue
+        if "@" not in spec:
+            named.append(item)
+            continue
+        if _is_installed(dependency):
+            done.add(dependency)
+            continue
+        error = _install_distribution(item, env, done)
+        if error is not None:
+            return error
+    return _pip(named, env) if named else None
 
 def _fmt(value:float) -> str:
     """Text of a float rounded to 15 significant digits (so that unit

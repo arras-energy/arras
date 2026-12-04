@@ -314,7 +314,7 @@ def test_install_module_url(monkeypatch):
     monkeypatch.setattr(arras.model.subprocess, "run", run)
     url = "https://github.com/o/arras-demo/tree/dev"
     assert install_module("demo", url) is True
-    assert calls == [[sys.executable, "-m", "pip", "install", "--quiet", "arras-demo @ git+https://github.com/o/arras-demo@dev"]]
+    assert calls == [[sys.executable, "-m", "pip", "install", "--quiet", "--no-deps", "arras-demo @ git+https://github.com/o/arras-demo@dev"]]
     assert install_module("demo", url) is True and len(calls) == 1 # once per process
     monkeypatch.setenv(arras.urls.URL_ACCESS, "0")
     with pytest.raises(ModelError, match="URL access is turned off"):
