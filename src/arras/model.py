@@ -7,7 +7,12 @@ variables, the modules it loads, the classes those modules provide and the
 runtime classes that GLM `class` blocks declare, schedules, filters, and
 objects. It reads and writes the model as GLM, which `arras-energy/gridlabd`
 loads in `source/load.cpp`, and as JSON in the format that gridlabd's
-`GldJsonWriter` writes in `source/json.cpp` (`gridlabd -o FILE.json`).
+`GldJsonWriter` writes in `source/json.cpp` (`gridlabd -o FILE.json`). It
+also reads PSS/E RAW files and reads and writes PYPOWER case files, as
+`module pypower` objects. The file formats are implemented by the
+`converters.arras` package of
+[`arras-energy/converters`](https://github.com/arras-energy/converters);
+the `Model` file methods call it.
 
 Users can read and write models, search objects by name or property value
 with regular expressions, add and delete one object or many, and get and set
@@ -18,14 +23,15 @@ Syntax
 ------
 
     from arras.model import Model
-    m = Model([file], [globals], [strict])   # empty model, or read FILE.glm / FILE.json (or a URL of one)
-    m.read(file)                             # read more GLM or JSON into the model
-    m.write(file)                            # write FILE.glm or FILE.json
+    m = Model([file], [globals], [strict])   # empty model, or read FILE.glm / FILE.json (or a URL of one) / FILE.raw / FILE.py
+    m.read(file)                             # read more GLM, JSON, RAW, or PY into the model
+    m.write(file)                            # write FILE.glm, FILE.json, or FILE.py
 
 Arguments
 ---------
-- `file`: name of a `.glm` or `.json` file to read, or its `http` or
-  `https` URL (`arras.urls`; default `None`)
+- `file`: name of a `.glm`, `.json`, `.raw` (PSS/E), or `.py` (PYPOWER)
+  file to read, or the `http` or `https` URL of a `.glm` or `.json` file
+  (`arras.urls`; default `None`)
 - `globals`: `arras.globals.Globals` object holding the global variables
   (default is a new `Globals()`)
 - `strict`: refuse property values that fail validation; when `False`, a
@@ -189,6 +195,15 @@ Caveats
   values of properties that are not `PUBLIC` are written, though gridlabd
   leaves such properties out.
 - A GLM or JSON read that fails keeps the items read before the error.
+- RAW and PY files are read as `module pypower` objects (`pp_bus_N`,
+  `pp_gen_N`, ...), which need the `arras-pypower` distribution;
+  `write()` of a `.py` file writes only those objects. RAW files cannot
+  be written. See `converters.arras` for what is not converted.
+- Code that builds objects outside `add_objects()`, such as the readers
+  of `converters.arras`, uses the builder methods `new_object()`,
+  `validate()`, `check_references()`, `insert_object()`, `object_ids()`,
+  `use_class()`, `get_object()`, `get_value()`, and `property_type()`,
+  which skip the all-or-nothing checks of `add_objects()`.
 - GLM support covers `clock`, `module`, `class` (properties, keywords,
   `parent`, event handlers), `object` (nested objects, `:ID`, `:..COUNT`,
   `:FIRST..LAST`), `global`, `modify`, `schedule`, `filter`, comments,
@@ -292,20 +307,16 @@ import os
 import re
 import sys
 import json
-import bisect
-import time
 import logging
-import datetime
 import importlib
 import importlib.metadata
 import subprocess
-import urllib.parse
 from typing import Any, Callable, Iterable
 
 import arras.folders
 import arras.urls
 from arras.exceptions import ArrasException
-from arras.globals import Globals, GlobalsError, TS_NEVER
+from arras.globals import Globals, GlobalsError
 from arras.oclass import Class, ClassError, Property, PROPERTY_TYPES, FLAGS, ACCESS, EVENTS
 from arras.units import UnitsError
 
@@ -358,7 +369,7 @@ FSO_MINIMAL = 0x8000
 (gridlabd `FSO_MINIMAL`)"""
 
 MAXINCLUDE = 32
-"""Maximum depth of nested `#include` macros"""
+"""Maximum depth of nested `#include` macros (`converters.arras.glm`)"""
 
 _UNSIGNED = r"(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
 _NUMBER = rf"[-+]?{_UNSIGNED}"
@@ -371,8 +382,6 @@ _FILTER = re.compile(r"([A-Za-z_]\w*)\s*\(([^()]*)\)$")
 _RANDOM = re.compile(r"random\.\w+\s*\([^()]*\)$")
 _DATETIME = re.compile(r"\d{4}-\d{1,2}-\d{1,2}[ T]\d{1,2}:\d{2}(?::\d{2}(?:\.\d*)?)?(?:\s*\S+)?$")
 _LATLON = re.compile(r"\d+\s*[NSEW]\s*[\d:.'\" ]*$")
-_NAME = re.compile(r"[A-Za-z_][\w.:]*")
-
 MODULE_ENTRY_POINTS = "arras.modules"
 """Entry point group of the gridlabd modules that Python packages provide:
 each entry point is named for the module and refers to a function called
@@ -633,175 +642,6 @@ class Object(dict):
         """Object id"""
         return int(self["id"])
 
-class _Scanner:
-    """Character scanner for preprocessed GLM text"""
-
-    def __init__(self, text:str, lines:list[tuple[str,int]]):
-        self.text = text
-        self.pos = 0
-        self.lines = lines
-        self.starts = [0]
-        for match in re.finditer("\n", text):
-            self.starts.append(match.end())
-
-    def where(self, pos:int|None=None) -> str:
-        """`file(line)` of a position"""
-        index = bisect.bisect_right(self.starts, self.pos if pos is None else pos) - 1
-        if 0 <= index < len(self.lines):
-            name, line = self.lines[index]
-            return f"{name}({line})"
-        return "(end)" # pragma: no cover
-
-    def error(self, message:str, pos:int|None=None) -> ModelError:
-        """A `ModelError` naming the file and line"""
-        return ModelError(f"{self.where(pos)}: {message}")
-
-    def skip(self) -> bool:
-        """Skip whitespace; returns `False` at the end of the text"""
-        while self.pos < len(self.text) and self.text[self.pos].isspace():
-            self.pos += 1
-        return self.pos < len(self.text)
-
-    def peek(self, text:str) -> bool:
-        """Check whether the next non-blank text starts with `text`"""
-        self.skip()
-        return self.text.startswith(text, self.pos)
-
-    def literal(self, text:str) -> bool:
-        """Consume `text` if it comes next"""
-        if self.peek(text):
-            self.pos += len(text)
-            return True
-        return False
-
-    def expect(self, text:str, what:str) -> None:
-        """Consume `text` or raise `ModelError`"""
-        if not self.literal(text):
-            raise self.error(f"expected '{text}' {what}")
-
-    def word(self, pattern:re.Pattern=_NAME) -> str|None:
-        """Consume a word matching `pattern`"""
-        self.skip()
-        match = pattern.match(self.text, self.pos)
-        if match is None:
-            return None
-        self.pos = match.end()
-        return match.group(0)
-
-    def token(self) -> str:
-        """Consume text up to whitespace, `{`, `}`, or `;`"""
-        self.skip()
-        start = self.pos
-        while self.pos < len(self.text) and not self.text[self.pos].isspace() and self.text[self.pos] not in "{};":
-            self.pos += 1
-        return self.text[start:self.pos]
-
-    def quoted(self) -> str:
-        """Consume a `"..."` string (a backslash keeps the next character);
-        returns the text inside"""
-        self.expect('"', "to open string")
-        chars = []
-        while self.pos < len(self.text):
-            char = self.text[self.pos]
-            self.pos += 1
-            if char == "\\" and self.pos < len(self.text):
-                chars.append(self.text[self.pos])
-                self.pos += 1
-            elif char == '"':
-                return "".join(chars)
-            elif char == "\n":
-                break
-            else:
-                chars.append(char)
-        raise self.error("missing '\"' to close string")
-
-    def block(self) -> str:
-        """Consume a `{...}` block with nested braces; returns the text inside"""
-        self.expect("{", "to open block")
-        start, depth = self.pos, 1
-        while self.pos < len(self.text):
-            char = self.text[self.pos]
-            if char == "{":
-                depth += 1
-            elif char == "}":
-                depth -= 1
-                if depth == 0:
-                    self.pos += 1
-                    return self.text[start:self.pos-1]
-            self.pos += 1
-        raise self.error("missing '}' to close block", start)
-
-    def statement(self) -> str:
-        """Consume raw text up to `;` (quotes and braces respected) and the `;`"""
-        self.skip()
-        start, depth, quote = self.pos, 0, False
-        while self.pos < len(self.text):
-            char = self.text[self.pos]
-            if char == "\\" and quote:
-                self.pos += 1
-            elif char == '"':
-                quote = not quote
-            elif not quote and char == "{":
-                depth += 1
-            elif not quote and char == "}":
-                depth -= 1
-            elif not quote and depth == 0 and char == ";":
-                self.pos += 1
-                return self.text[start:self.pos-1].strip()
-            self.pos += 1
-        raise self.error("missing ';'", start)
-
-    def value(self) -> str:
-        """Consume a property value and its `;` (gridlabd `value()`)
-
-        A value is a `\"\"\"...\"\"\"` multi-line string, a `{...}` structured
-        value, or text up to `;` in which double quotes are removed and a
-        backslash keeps the next character.
-        """
-        self.skip()
-        start = self.pos
-        if self.text.startswith('"""', self.pos):
-            end = self.text.find('"""', self.pos+3)
-            if end < 0:
-                raise self.error("unterminated multi-line value ('\"\"\"' not found)")
-            raw = self.text[self.pos+3:end]
-            self.pos = end + 3
-            result = re.sub(r"\\(.)", lambda m: {"n":"\n","t":"\t","r":"\r"}.get(m.group(1), m.group(1)), raw)
-        elif self.text.startswith("{", self.pos):
-            result = "{" + self.block() + "}"
-        else:
-            chars, quote = [], False
-            while self.pos < len(self.text):
-                char = self.text[self.pos]
-                if char == "\\" and self.pos + 1 < len(self.text):
-                    self.pos += 1
-                    chars.append(self.text[self.pos])
-                elif char == '"':
-                    quote = not quote
-                elif char == ";" and not quote:
-                    break
-                elif char == "\n":
-                    raise self.error("missing ';' at end of value", start)
-                else:
-                    chars.append(char)
-                self.pos += 1
-            result = "".join(chars).strip()
-        if not self.literal(";"):
-            raise self.error("missing ';' at end of value", start)
-        return result
-
-class _ObjectSpec: # pylint: disable=too-few-public-methods
-    """Parsed GLM `object` block"""
-
-    def __init__(self, oclass:Class, first:int|None, count:int, explicit:bool, where:str):
-        self.oclass = oclass
-        self.first = first
-        self.count = count
-        self.explicit = explicit
-        self.where = where
-        self.props: list[tuple[str,str,str]] = []
-        self.children: list["_ObjectSpec"] = []
-
 class Model: # pylint: disable=too-many-instance-attributes,too-many-public-methods
     """Arras model
 
@@ -835,8 +675,6 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
     registered classes; returns `True` when it installed a distribution
     that provides the module (default `install_module()`, which installs
     `arras-NAME`; `None` installs nothing)"""
-
-    _default_globals: dict[str,str|None]|None = None
 
     def __init__(self, file:str|None=None, globals:Globals|None=None, strict:bool=True): # pylint: disable=redefined-builtin
         """Create a model
@@ -872,7 +710,8 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
         """Exit code and shell command pairs that `arras.runner.Runner`
         runs when the run ends (GLM `#on_exit`)"""
         self._next_id = 0
-        self._processes: list[subprocess.Popen] = []
+        self.processes: list[subprocess.Popen] = []
+        """Processes that GLM `#start` started and `#wait` waits for"""
         if file is not None:
             self.read(file)
 
@@ -883,7 +722,7 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
         return name in self.objects
 
     def __getitem__(self, name:str) -> Object:
-        return self._object(name)
+        return self.get_object(name)
 
     def __iter__(self):
         return iter(list(self.objects))
@@ -910,10 +749,12 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
             oclass = Class.find(name)
             if oclass is None:
                 raise ModelError(f"class '{name}' is not known (register it or load its module's classes with load_classes())")
-        self._use_class(oclass)
+        self.use_class(oclass)
         return oclass
 
-    def _use_class(self, oclass:Class) -> None:
+    def use_class(self, oclass:Class) -> None:
+        """Add a class, its parents, and their modules to `classes` and
+        `modules` (builder API, decision 6.21)"""
         while oclass is not None:
             self.classes.setdefault(oclass.name, oclass)
             if oclass.module is not None and oclass.module not in self.modules:
@@ -994,7 +835,7 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
                 self.load_classes(data)
                 found = [oclass for oclass in Class.registry if oclass.module == name]
         for oclass in found:
-            self._use_class(oclass)
+            self.use_class(oclass)
 
     def load_classes(self, data:dict|str) -> list[Class]:
         """Register the classes in gridlabd JSON
@@ -1046,8 +887,27 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
             for pname, pinfo in info.items():
                 if isinstance(pinfo, dict):
                     self._load_property(oclass, pname, pinfo)
-            self._use_class(oclass)
+            self.use_class(oclass)
         return [oclass for oclass, _ in specs]
+
+    @staticmethod
+    def _json_data(data:dict|str) -> dict:
+        """gridlabd JSON from a dict, JSON text, a file name, or a URL
+        (for `load_classes()`; `converters.arras.gldjson` has its own copy)"""
+        if isinstance(data, str):
+            try:
+                if data.lstrip().startswith("{"):
+                    data = json.loads(data)
+                elif arras.urls.is_url(data):
+                    data = json.loads(arras.urls.fetch_text(data))
+                else:
+                    with open(data, "r", encoding="utf-8") as fh:
+                        data = json.load(fh)
+            except (OSError, json.JSONDecodeError, arras.urls.UrlError) as err:
+                raise ModelError(f"unable to read JSON ({err})") from err
+        if not isinstance(data, dict) or data.get("application") != "gridlabd":
+            raise ModelError("JSON data is not from gridlabd (no 'application': 'gridlabd')")
+        return data
 
     @staticmethod
     def _find_runtime(name:str) -> Class|None:
@@ -1078,7 +938,13 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
     #
     # Objects
     #
-    def _object(self, name:str) -> Object:
+    def get_object(self, name:str) -> Object:
+        """The object named `name` (as `model[name]`; builder API, decision 6.21)
+
+        Exceptions
+        ----------
+        - `ModelError`: the object is not found
+        """
         if not isinstance(name, str) or name not in self.objects:
             raise ModelError(f"object '{name}' is not found")
         return self.objects[name]
@@ -1094,10 +960,33 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
         if ":" in name and name != f"{oclass.name}:{oid}" and re.fullmatch(r"[A-Za-z_]\w*:\d+", name):
             raise ModelError(f"object name '{name}' is reserved for an unnamed object")
 
-    def _new_object(self, oclass:str|Class, name:str|None, oid:int|None,
+    def new_object(self, oclass:str|Class, name:str|None, oid:int|None,
             values:dict[str,Any], used_ids:set[int], pending:dict[str,Object]) -> tuple[str,Object]:
-        """Build a validated object without adding it to the model; object
-        references are checked later by `_check_refs()`"""
+        """Build a validated object without adding it to the model (builder
+        API, decision 6.21)
+
+        Object references are not checked: check them with
+        `check_references()`, then add the object with `insert_object()`.
+
+        Arguments
+        ---------
+        - `oclass`: class, class name, or `module.class`
+        - `name`: object name; default `CLASS:ID`
+        - `oid`: object id; default is one more than the largest id in
+          `used_ids` and the model
+        - `values`: property values, each checked with `validate()`
+        - `used_ids`: ids already taken (`object_ids()` plus those of the
+          objects being built)
+        - `pending`: objects being built, keyed on name
+
+        Returns
+        -------
+        - `tuple[str,Object]`: the object name and the object
+
+        Exceptions
+        ----------
+        - `ModelError`: as for `add_object()`
+        """
         # pylint: disable=too-many-arguments,too-many-positional-arguments
         oclass = self.find_class(oclass)
         if oid is None:
@@ -1113,16 +1002,19 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
             raise ModelError(f"an object named '{name}' already exists")
         obj = Object(oclass, oid)
         for key, value in values.items():
-            key, text = self._validate(obj, key, value)
+            key, text = self.validate(obj, key, value)
             obj[key] = text
         return name, obj
 
-    def _insert(self, name:str, obj:Object) -> None:
+    def insert_object(self, name:str, obj:Object) -> None:
+        """Add an object built by `new_object()` to the model, without
+        further checks (builder API, decision 6.21)"""
         self.objects[name] = obj
         obj.oclass.numobjs += 1
         self._next_id = max(self._next_id, obj.id + 1)
 
-    def _ids(self) -> set[int]:
+    def object_ids(self) -> set[int]:
+        """The ids of the model's objects (builder API, decision 6.21)"""
         return {obj.id for obj in self.objects.values()}
 
     def add_object(self, oclass:str|Class, name:str|None=None, properties:dict[str,Any]|None=None, oid:int|None=None, **kwargs) -> str:
@@ -1169,31 +1061,46 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
         if isinstance(objects, dict):
             objects = [{**values, "name": name} for name, values in objects.items()]
         pending: dict[str,Object] = {}
-        used = self._ids()
+        used = self.object_ids()
         for values in objects:
             values = dict(values)
             if "class" not in values:
                 raise ModelError(f"object {values.get('name')!r} has no class")
             oclass, name, oid = values.pop("class"), values.pop("name", None), values.pop("id", None)
-            name, obj = self._new_object(oclass, name, None if oid is None else int(oid), values, used, pending)
+            name, obj = self.new_object(oclass, name, None if oid is None else int(oid), values, used, pending)
             pending[name] = obj
             used.add(obj.id)
         known = set(self.objects) | set(pending)
         for name, obj in pending.items():
-            self._check_refs(name, obj, known, pending)
+            self.check_references(name, obj, known, pending)
         for name, obj in pending.items():
-            self._insert(name, obj)
+            self.insert_object(name, obj)
         return list(pending)
 
     def _refs(self, obj:Object) -> list[tuple[str,str]]:
         """`(property, object name)` of each object reference in `obj`"""
         result = []
         for key, value in obj.items():
-            if value and key not in READONLY and self._ptype(obj.oclass, key) == "object":
+            if value and key not in READONLY and self.property_type(obj.oclass, key) == "object":
                 result.append((key, value))
         return result
 
-    def _check_refs(self, name:str, obj:Object, known:set[str], pending:dict[str,Object]) -> None:
+    def check_references(self, name:str, obj:Object, known:set[str], pending:dict[str,Object]) -> None:
+        """Check the object references of an object (builder API, decision 6.21)
+
+        Arguments
+        ---------
+        - `name`: the object name
+        - `obj`: the object
+        - `known`: names of the objects that references may name
+        - `pending`: objects not yet added, keyed on name, searched before
+          the model's objects for parent loops
+
+        Exceptions
+        ----------
+        - `ModelError`: a reference names an object not in `known`, or the
+          object is its own ancestor
+        """
         for key, value in self._refs(obj):
             if value not in known:
                 raise ModelError(f"{name}.{key}: object '{value}' is not found")
@@ -1249,7 +1156,7 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
             raise ModelError(f"children={children!r} is not valid (use error, orphan, or delete)")
         names = list(names) if not isinstance(names, str) else [names]
         for name in names:
-            self._object(name)
+            self.get_object(name)
         doomed = dict.fromkeys(names)
         if children == "delete":
             grown = True
@@ -1283,7 +1190,7 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
         - `ModelError`: the object is not found, or the new name is not valid
           or already used
         """
-        obj = self._object(name)
+        obj = self.get_object(name)
         if newname == name:
             return
         self._check_name(newname, obj.oclass, obj.id)
@@ -1323,7 +1230,7 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
         for name, obj in self.objects.items():
             if oclass is not None and not obj.oclass.isa(oclass):
                 continue
-            value = name if prop == "name" else self._get(obj, prop, missing=None)
+            value = name if prop == "name" else self.get_value(obj, prop, missing=None)
             if value is not None and regex.search(value):
                 result.append(name)
         return result
@@ -1332,7 +1239,10 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
     # Properties
     #
     @staticmethod
-    def _ptype(oclass:Class, key:str) -> str|None:
+    def property_type(oclass:Class, key:str) -> str|None:
+        """The type of a header property or of a property of a class or
+        its parents, or `None` when there is no such property (builder
+        API, decision 6.21)"""
         if key in HEADER:
             return HEADER[key]
         for check in [oclass] + _parents(oclass):
@@ -1341,7 +1251,19 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
                     return prop.ptype
         return None
 
-    def _get(self, obj:Object, key:str, missing:Any=ModelError) -> str|None:
+    def get_value(self, obj:Object, key:str, missing:Any=ModelError) -> str|None:
+        """The value of a property of an object: the value set, else the
+        class default (`None` for header properties and event handlers that
+        are not set; builder API, decision 6.21)
+
+        Arguments
+        ---------
+        - `obj`: the object
+        - `key`: the property name (JSON `in` and `out` are read as
+          `in_svc` and `out_svc`)
+        - `missing`: value returned when the class has no such property
+          (default: raise `ModelError`)
+        """
         key = JSON_ALIASES.get(key, key)
         if key in obj:
             return obj[key]
@@ -1373,10 +1295,10 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
         - `ModelError`: the object is not found or its class has no such
           property
         """
-        obj = self._object(name)
+        obj = self.get_object(name)
         if prop == "name":
             return name
-        return self._get(obj, prop)
+        return self.get_value(obj, prop)
 
     def get_properties(self, name:str|Iterable[str], props:Iterable[str]|None=None) -> dict[str,Any]:
         """Get many property values
@@ -1397,7 +1319,7 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
         """
         if not isinstance(name, str):
             return {item: self.get_properties(item, props) for item in name}
-        obj = self._object(name)
+        obj = self.get_object(name)
         if props is None:
             return dict(obj)
         return {prop: self.get_property(name, prop) for prop in props}
@@ -1435,7 +1357,7 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
         names = [name] if isinstance(name, str) else list(name)
         changes = []
         for item in names:
-            obj = self._object(item)
+            obj = self.get_object(item)
             trial = Object(obj.oclass, obj.id, obj)
             for key, value in values.items():
                 key = JSON_ALIASES.get(key, key)
@@ -1446,19 +1368,31 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
                         raise ModelError(f"class '{obj.oclass.name}' has no property '{key}'")
                     trial.pop(key, None)
                     continue
-                key, text = self._validate(obj, key, value)
+                key, text = self.validate(obj, key, value)
                 trial[key] = text
             changes.append((item, obj, trial))
         known = set(self.objects)
         pending = {item: trial for item, _, trial in changes}
         for item, _, trial in changes:
-            self._check_refs(item, trial, known, pending)
+            self.check_references(item, trial, known, pending)
         for _, obj, trial in changes:
             obj.clear()
             obj.update(trial)
 
-    def _validate(self, obj:Object, key:str, value:Any) -> tuple[str,str]:
-        """Check a property name and value; returns `(key, text)`"""
+    def validate(self, obj:Object, key:str, value:Any) -> tuple[str,str]:
+        """Check a property name and value for an object (builder API,
+        decision 6.21)
+
+        Returns
+        -------
+        - `tuple[str,str]`: the property name (JSON aliases replaced) and
+          the value text to store
+
+        Exceptions
+        ----------
+        - `ModelError`: the property is read-only or not a property of the
+          class, or the value is not valid (when `strict`)
+        """
         key = JSON_ALIASES.get(key, key)
         oclass = obj.oclass
         if key in HEADER:
@@ -1617,7 +1551,7 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
         known = set(self.objects)
         for name, obj in self.objects.items():
             try:
-                self._check_refs(name, obj, known, {})
+                self.check_references(name, obj, known, {})
             except ModelError as err:
                 problems.append(str(err))
             for prop in obj.oclass.properties(inherit=True):
@@ -1626,61 +1560,83 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
         return problems
 
     #
-    # Files
+    # Files (read and written by converters.arras, decision 6.21)
     #
-    def read(self, file:str) -> None:
-        """Read a `.glm` or `.json` file, or a URL of one, into the model
+    def read(self, file:str) -> list[str]|None:
+        """Read a file, or a URL of a GLM or JSON file, into the model
+
+        The format comes from the extension (`converters.arras.read()`):
+        `.glm` (`read_glm()`), `.json` (`read_json()`), `.raw` (PSS/E RAW,
+        revisions 23 to 35), or `.py` (PYPOWER case). RAW and PY files are
+        read as `module pypower` objects, which need the `arras-pypower`
+        distribution.
+
+        Returns
+        -------
+        - `list[str]|None`: notes on data that was not converted (RAW and PY
+          files), else `None`
 
         Exceptions
         ----------
         - `ModelError`: the file type is not supported or the file is not
           valid (see `read_glm()` and `read_json()`)
         """
-        ext = arras.urls.extension(file) if arras.urls.is_url(file) else os.path.splitext(file)[1].lower()
-        if ext == ".glm":
-            self.read_glm(file)
-        elif ext == ".json":
-            self.read_json(file)
-        else:
-            raise ModelError(f"file type '{ext}' is not supported (use .glm or .json)")
+        return _converters().read(self, file)
 
-    def write(self, file:str) -> None:
-        """Write the model to a `.glm` or `.json` file
+    def write(self, file:str) -> str:
+        """Write the model to a `.glm`, `.json`, or `.py` file
+
+        The format comes from the extension (`converters.arras.write()`). A
+        `.py` (PYPOWER case) file holds only the `module pypower` objects.
+
+        Returns
+        -------
+        - `str`: the text written
 
         Exceptions
         ----------
-        - `ModelError`: the file type is not supported
+        - `ModelError`: the file type is not supported or cannot be written
+          (`.raw`)
         """
-        ext = os.path.splitext(file)[1].lower()
-        if ext == ".glm":
-            self.write_glm(file)
-        elif ext == ".json":
-            self.write_json(file)
-        else:
-            raise ModelError(f"file type '{ext}' is not supported (use .glm or .json)")
+        return _converters().write(self, file)
 
-    #
-    # JSON
-    #
-    @staticmethod
-    def _json_data(data:dict|str) -> dict:
-        if isinstance(data, str):
-            try:
-                if data.lstrip().startswith("{"):
-                    data = json.loads(data)
-                elif arras.urls.is_url(data):
-                    data = json.loads(arras.urls.fetch_text(data))
-                else:
-                    with open(data, "r", encoding="utf-8") as fh:
-                        data = json.load(fh)
-            except (OSError, json.JSONDecodeError, arras.urls.UrlError) as err:
-                raise ModelError(f"unable to read JSON ({err})") from err
-        if not isinstance(data, dict) or data.get("application") != "gridlabd":
-            raise ModelError("JSON data is not from gridlabd (no 'application': 'gridlabd')")
-        return data
+    def read_glm(self, source:str) -> None:
+        """Read GLM into the model (`converters.arras.glm.read()`)
+
+        Arguments
+        ---------
+        - `source`: GLM file name, URL of a GLM file (`arras.urls.is_url()`),
+          or GLM text (any other string that contains a newline or `{` is
+          read as text)
+
+        Exceptions
+        ----------
+        - `ModelError`: the file cannot be read, or the GLM is not valid or
+          not supported (the message names the file and line)
+        """
+        _converters().glm.read(self, source)
+
+    def write_glm(self, file:str|None=None) -> str:
+        """Write the model as GLM (`converters.arras.glm.write()`)
+
+        The GLM holds the clock, the `PUBLIC` globals that differ from their
+        defaults (except `NOSAVE_GLOBALS`), modules and their globals,
+        runtime classes and the extended properties of module classes,
+        schedules, filters, and objects with their ids, in that order.
+
+        Arguments
+        ---------
+        - `file`: file name (default: only return the text)
+
+        Returns
+        -------
+        - `str`: the GLM text
+        """
+        return _converters().glm.write(self, file)
 
     def read_json(self, data:dict|str) -> None:
-        """Read gridlabd JSON into the model (gridlabd `GldJsonWriter` format)
+        """Read gridlabd JSON into the model (gridlabd `GldJsonWriter`
+        format; `converters.arras.gldjson.read()`)
 
         Classes are registered with `load_classes()`. Globals that are not
         defined are created with the type given; a global value that cannot
@@ -1696,38 +1652,11 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
         - `ModelError`: the data is not gridlabd JSON, a class is not known,
           or an object, property, or value is not valid
         """
-        data = self._json_data(data)
-        self.load_classes(data)
-        for name, info in data.get("globals", {}).items():
-            self._load_global(name, info)
-        self.schedules.update(data.get("schedules", {}))
-        self.filters.update(data.get("filters", {}))
-        objects = sorted(data.get("objects", {}).items(), key=lambda x: int(x[1].get("id", 0)))
-        batch = []
-        for name, info in objects:
-            values = {JSON_ALIASES.get(key, key): value for key, value in info.items()}
-            if values.get("parent", "") == "":
-                values.pop("parent", None)
-            batch.append({**values, "name": name})
-        self.add_objects(batch)
-
-    def _load_global(self, name:str, info:dict) -> None:
-        value = info.get("value")
-        try:
-            if not self.globals.isdefined(name):
-                ptype = info.get("type", "char1024")
-                keywords = {key: int(val, 0) for key, val in info.get("keywords", {}).items()} or None
-                match = _DOUBLE.match(str(value)) if ptype == "double" else None
-                self.globals.create(name, ptype=ptype if ptype in PROPERTY_TYPES else "char1024",
-                    access=info.get("access", "PUBLIC") if info.get("access") in ACCESS else "PUBLIC",
-                    keywords=keywords, unit=match.group(2) if match else None)
-            if value is not None and self.globals.get(name) != value:
-                self.globals.set(name, value)
-        except (GlobalsError, ValueError) as err:
-            _logger.warning("global '%s' not set (%s)", name, err)
+        _converters().gldjson.read(self, data)
 
     def to_json(self) -> dict:
         """The model as a dict in gridlabd's JSON format
+        (`converters.arras.gldjson.to_json()`)
 
         Each object lists its id, class, the header properties that are set,
         the properties that are set, and then, as gridlabd does, the class
@@ -1737,34 +1666,10 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
         `filesave_options` global has the `MINIMAL` bit (`FSO_MINIMAL`), the
         defaults are left out.
         """
-        data: dict[str,Any] = {"application": "gridlabd", "version": self._version()}
-        data["modules"] = {name: {"major": str(info["major"]), "minor": str(info["minor"]),
-            **({"url": info["url"]} if info.get("url") else {})} for name, info in self.modules.items()}
-        data["header"] = {name: {"type": ptype, "access": "PROTECTED"} for name, ptype in HEADER.items()}
-        data["classes"] = {oclass.name: _class_json(oclass) for oclass in self._class_order()}
-        data["globals"] = self._globals_json()
-        data["schedules"] = dict(self.schedules)
-        if self.filters:
-            data["filters"] = dict(self.filters)
-        data["objects"] = {}
-        minimal = self.globals.find("filesave_options").value & FSO_MINIMAL
-        for name, obj in self.objects.items():
-            item = {"id": obj["id"], "class": obj["class"]}
-            for key in HEADER:
-                if key in obj and key not in item:
-                    item[{"in_svc": "in", "out_svc": "out"}.get(key, key)] = obj[key]
-            item.update({key: value for key, value in obj.items() if key not in HEADER})
-            if not minimal:
-                for prop in obj.oclass.properties(inherit=True):
-                    default = _default(prop)
-                    if prop.name not in item and prop.access == "PUBLIC" and default is not None \
-                            and prop.ptype not in ("enduse", "method"):
-                        item[prop.name] = default
-            data["objects"][name] = item
-        return data
+        return _converters().gldjson.to_json(self)
 
     def write_json(self, file:str|None=None, indent:int|None=4) -> str:
-        """Write the model as gridlabd JSON
+        """Write the model as gridlabd JSON (`converters.arras.gldjson.write()`)
 
         Arguments
         ---------
@@ -1775,704 +1680,35 @@ class Model: # pylint: disable=too-many-instance-attributes,too-many-public-meth
         -------
         - `str`: the JSON text
         """
-        text = json.dumps(self.to_json(), indent=indent) + "\n"
-        if file is not None:
-            with open(file, "w", encoding="utf-8") as fh:
-                fh.write(text)
-        return text
+        return _converters().gldjson.write(self, file, indent)
 
-    def _version(self) -> str:
-        return ".".join(str(self.globals.getvalue(f"version.{x}") or 0) for x in ("major","minor","patch"))
+    # The names converters.arras 26.0.0 calls; remove when it calls the
+    # builder API (decision 6.21)
+    _use_class = use_class
+    _object = get_object
+    _new_object = new_object
+    _insert = insert_object
+    _ids = object_ids
+    _check_refs = check_references
+    _ptype = property_type
+    _get = get_value
+    _validate = validate
 
-    def _class_order(self) -> list[Class]:
-        return sorted(self.classes.values(), key=lambda oclass: oclass.id)
+    @property
+    def _processes(self) -> list[subprocess.Popen]:
+        return self.processes
 
-    def _globals_json(self) -> dict:
-        result = {}
-        for name in self.globals:
-            var = self.globals.find(name)
-            value = self.globals.get(name)
-            if var is None or value is None or var.name != name:
-                continue
-            item: dict[str,Any] = {"type": var.ptype}
-            if var.keywords:
-                item["keywords"] = {key: f"0x{code & 0xffffffffffffffff:x}" for key, code in var.keywords.items()}
-            item["access"] = var.access
-            item["value"] = value[1:-1] if value.startswith('"') and value.endswith('"') else value
-            result[name] = item
-        return result
-
-    #
-    # GLM
-    #
-    def read_glm(self, source:str) -> None:
-        """Read GLM into the model
-
-        Arguments
-        ---------
-        - `source`: GLM file name, URL of a GLM file (`arras.urls.is_url()`),
-          or GLM text (any other string that contains a newline or `{` is
-          read as text)
-
-        Exceptions
-        ----------
-        - `ModelError`: the file cannot be read, or the GLM is not valid or
-          not supported (the message names the file and line)
-        """
-        if arras.urls.is_url(source):
-            filename = source.strip()
-            text = _fetch(filename, filename)
-        elif "\n" in source or "{" in source:
-            text, filename = source, "(text)"
-        else:
-            filename = source
-            text = self._read_file(source)
-        lines = self._preprocess(text, filename, 0, [])
-        scanner = _Scanner("\n".join(x for x, _, _ in lines), [(f, n) for _, f, n in lines])
-        while scanner.skip():
-            self._directive(scanner)
-        self._resolve()
-
-    @staticmethod
-    def _read_file(filename:str) -> str:
-        try:
-            with open(filename, "r", encoding="utf-8") as fh:
-                return fh.read()
-        except OSError as err:
-            raise ModelError(f"unable to read '{filename}' ({err})") from err
-
-    def _preprocess(self, text:str, filename:str, depth:int, stack:list, first:int=1) -> list[tuple[str,str,int]]:
-        """Remove comments, run macros, and expand `${...}`; returns
-        `(line, file, number)` for each output line; `first` is the number
-        of the first line of `text`"""
-        # pylint: disable=too-many-branches,too-many-statements,too-many-locals,too-many-arguments,too-many-positional-arguments
-        result = []
-        multiline = False
-        start = len(stack)
-        loop: tuple[str,str,int,list[str]]|None = None
-        for number, line in enumerate(text.split("\n"), first):
-            line = line.rstrip("\r")
-            where = f"{filename}({number})"
-            if loop is not None:
-                if not line.strip().startswith("#done"):
-                    if re.match(r"\s*#for\b", line):
-                        raise ModelError(f"{where}: nested #for macros are not supported")
-                    loop[3].append(line)
-                    continue
-                result.extend(self._for(loop, filename, depth, stack))
-                result.append(("", filename, number))
-                loop = None
-                continue
-            active = all(stack)
-            if multiline:
-                multiline = line.count('"""') % 2 == 0
-                result.append((line if active else "", filename, number))
-                continue
-            line = _uncomment(line)
-            stripped = line.strip()
-            if stripped.startswith("#"):
-                match = re.match(r"#(\w+)\s*(.*)$", stripped)
-                macro, arg = (match.group(1), match.group(2).strip()) if match else ("", "")
-                if macro in ("ifdef", "ifndef"):
-                    stack.append(self._isdefined(arg) == (macro == "ifdef"))
-                elif macro in ("if", "ifexist", "ifmissing"):
-                    stack.append(active and self._condition(macro, self._expand(arg, where), filename, where))
-                elif macro == "else":
-                    if len(stack) <= start:
-                        raise ModelError(f"{where}: #else without #if, #ifdef, #ifndef, #ifexist, or #ifmissing")
-                    if arg:
-                        raise ModelError(f"{where}: #else macro should not contain any terms")
-                    stack[-1] = not stack[-1]
-                elif macro == "endif":
-                    if len(stack) <= start:
-                        raise ModelError(f"{where}: #endif without #if, #ifdef, #ifndef, #ifexist, or #ifmissing")
-                    stack.pop()
-                elif active:
-                    arg = self._expand(arg, where)
-                    if macro == "for":
-                        match = re.match(r"(\S+)\s+in[\s\"]+([^\n\"]*)", arg.strip('"'))
-                        if not match:
-                            raise ModelError(f"{where}: #for macro is not formatted as '#for VAR in LIST'")
-                        loop = (match.group(1), match.group(2), number, [])
-                    elif macro == "insert":
-                        match = re.match(r"([^(]+)\(([^)]*)\)", arg)
-                        if not match:
-                            raise ModelError(f"{where}: #insert macro is not formatted as '#insert NAME(VAR=VALUE,...)'")
-                        result.extend(self._include(f'using({match.group(2)}) "{match.group(1).strip()}.glm"', filename, depth, where, stack))
-                        continue
-                    elif macro == "include":
-                        result.extend(self._include(arg, filename, depth, where, stack))
-                        continue
-                    else:
-                        self._macro(macro, arg, where)
-                result.append(("", filename, number))
-                continue
-            if active:
-                if line.count('"""') % 2 == 1:
-                    multiline = True
-                result.append((self._expand(line, where), filename, number))
-            else:
-                result.append(("", filename, number))
-        if loop is not None:
-            raise ModelError(f"{filename}({loop[2]}): #for without #done")
-        if len(stack) > start:
-            raise ModelError(f"{filename}: missing #endif")
-        return result
-
-    def _for(self, loop:tuple[str,str,int,list[str]], filename:str, depth:int, stack:list) -> list:
-        """Replay the body of a `#for` loop once for each value in its list"""
-        var, values, number, body = loop
-        result = []
-        for value in values.split():
-            try:
-                if self.globals.isdefined(var):
-                    self.globals.set(var, value)
-                else:
-                    self.globals.create(var, value, ptype="char1024")
-            except GlobalsError as err:
-                raise ModelError(f"{filename}({number}): {err}") from err
-            result.extend(self._preprocess("\n".join(body), filename, depth, stack, number+1))
-        return result
-
-    def _isdefined(self, name:str) -> bool:
-        """Test a name for `#ifdef` and `#ifndef`: a global variable or an
-        environment variable"""
-        return self.globals.isdefined(name) or (bool(name) and name in os.environ)
-
-    def _condition(self, macro:str, arg:str, filename:str, where:str) -> bool:
-        """Evaluate the condition of `#if`, `#ifexist`, or `#ifmissing`"""
-        if macro in ("ifexist", "ifmissing"):
-            if not arg:
-                raise ModelError(f"{where}: #{macro} macro missing term")
-            name = re.match(r'"([^"\n]*)', arg).group(1) if arg.startswith('"') else arg
-            return (self._find_file(name, filename) is not None) == (macro == "ifexist")
-        match = re.match(r'(?:"([^"]+)"|([^!<>=\s]+))\s*([!<>=inot_]{1,7})\s*(?:"([^"]+)"|(\S+))', arg)
-        if not match:
-            raise ModelError(f"{where}: #if macro statement syntax error")
-        left = match.group(1) if match.group(1) is not None else match.group(2)
-        op = match.group(3)
-        right = match.group(4) if match.group(4) is not None else match.group(5)
-        value = left if self.globals.getvalue("literal_if") else self.globals.get(left)
-        if value is None:
-            if not self.globals.getvalue("relax_undefined_if"):
-                raise ModelError(f"{where}: {left} is not defined")
-            value = ""
-        tests = {
-            "<": lambda a, b: a < b,
-            ">": lambda a, b: a > b,
-            ">=": lambda a, b: a >= b,
-            "<=": lambda a, b: a <= b,
-            "==": lambda a, b: a == b,
-            "!=": lambda a, b: a != b,
-            "in": lambda a, b: b in a,
-            "not_in": lambda a, b: b not in a,
-        }
-        if op not in tests:
-            raise ModelError(f"{where}: operator {op} is not recognized")
-        return tests[op](value, right)
-
-    def _expand(self, text:str, where:str) -> str:
-        if "${" not in text:
-            return text
-        try:
-            return self.globals.expand(text)
-        except GlobalsError as err:
-            raise ModelError(f"{where}: {err}") from err
-
-    @staticmethod
-    def _find_file(name:str, filename:str) -> str|None:
-        """Find a file in the folder of `filename` and the include folders"""
-        if os.path.isabs(name):
-            return name if os.path.exists(name) else None
-        search = ["" if filename.startswith("(") or "://" in filename else os.path.dirname(filename)]
-        path = arras.folders.search_path()
-        search += path[:1] + [arras.folders.userdir("include")] + path[1:]
-        for folder in search:
-            path = os.path.join(folder, name)
-            if os.path.exists(path):
-                return path
-        return None
-
-    def _include(self, arg:str, filename:str, depth:int, where:str, stack:list) -> list:
-        # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-branches
-        term = arg.strip()
-        match = re.match(r"using\(([^)]*)\)\s*(.*)$", term)
-        if match:
-            for token in match.group(1).split(","):
-                assign = re.match(r"([^=]+)=(.+)$", token)
-                if not assign:
-                    raise ModelError(f"{where}: unable to set global {token}")
-                try:
-                    self.globals.push(assign.group(1), assign.group(2))
-                except GlobalsError as err:
-                    raise ModelError(f"{where}: {err}") from err
-            term = match.group(2).strip()
-        if depth >= MAXINCLUDE:
-            raise ModelError(f"{where}: #include nesting is too deep")
-        if len(term) >= 2 and term[0] + term[-1] == "[]":
-            return self._preprocess(_fetch(term[1:-1], where), term[1:-1], depth+1, stack)
-        if len(term) >= 2 and term[0] + term[-1] == "()":
-            command = term[1:-1]
-            done = subprocess.run(command, shell=True, capture_output=True, text=True, check=False)
-            if done.stderr:
-                _logger.error("%s: %s", where, done.stderr.strip())
-            return self._preprocess(done.stdout, f"({command})", depth+1, stack)
-        name = term
-        system = len(name) >= 2 and name[0] + name[-1] == "<>"
-        if len(name) >= 2 and name[0] + name[-1] in ('""', "<>"):
-            name = name[1:-1]
-        if arras.urls.is_url(name):
-            return self._preprocess(_fetch(name, where), name.strip(), depth+1, stack)
-        failed = None
-        if arras.urls.is_url(filename) and not system and not os.path.isabs(name):
-            # the folder of the including file comes first, as for files
-            url = urllib.parse.urljoin(filename, name)
-            try:
-                return self._preprocess(_fetch(url, where), url, depth+1, stack)
-            except ModelError as err:
-                failed = err
-        path = self._find_file(name, filename)
-        if path is None or not os.path.isfile(path):
-            if failed is not None:
-                raise ModelError(f"{where}: #include file '{name}' is not found ({failed})")
-            raise ModelError(f"{where}: #include file '{name}' is not found")
-        return self._preprocess(self._read_file(path), path, depth+1, stack)
-
-    def _macro(self, macro:str, arg:str, where:str) -> None:
-        # pylint: disable=too-many-branches,too-many-statements
-        try:
-            if macro in ("set", "define"):
-                match = re.match(r"([^\s=]+)\s*=\s*(.*)$", arg)
-                if not match:
-                    raise ModelError(f"{where}: #{macro} {arg} is not formatted as NAME=VALUE")
-                name, value = match.group(1), match.group(2).strip()
-                if len(value) >= 2 and value[0] == value[-1] == '"':
-                    value = value[1:-1]
-                if not self.globals.isdefined(name) and (macro == "define" or "::" in name):
-                    self.globals.create(name, value, ptype="char1024")
-                else:
-                    self.globals.set(name, value)
-            elif macro in ("print", "warning", "debug", "verbose"):
-                getattr(_logger, {"print":"info","verbose":"info"}.get(macro, macro))("%s: %s", where, arg)
-            elif macro == "error":
-                raise ModelError(f"{where}: #error {arg}")
-            elif macro == "setenv":
-                name, equals, value = arg.partition("=")
-                if not name or not equals:
-                    raise ModelError(f"{where}: #setenv {arg} is not formatted as NAME=VALUE")
-                os.environ[name] = value
-            elif macro in ("exec", "system"):
-                if not arg:
-                    raise ModelError(f"{where}: #{macro} missing system call")
-                code = subprocess.run(arg, shell=True, check=False).returncode
-                if code == 127 or (macro == "exec" and code != 0):
-                    raise ModelError(f"{where}: #{macro} {arg} -- system('{arg}') failed with status {code}")
-            elif macro == "start":
-                if not arg:
-                    raise ModelError(f"{where}: #start missing system call")
-                self._processes.append(subprocess.Popen(arg, shell=True)) # pylint: disable=consider-using-with
-            elif macro == "wait":
-                while self._processes:
-                    self._processes.pop(0).wait()
-            elif macro == "sleep":
-                match = re.match(r"[-+]?\d+", arg)
-                msec = int(match.group(0)) if match else 0
-                if msec > 0:
-                    time.sleep(msec / 1000)
-            elif macro == "version":
-                if not self._version_check(arg):
-                    raise ModelError(f"{where}: version '{self.globals.get('version')}' does not satisfy the version requirement '{arg}'")
-            elif macro in ("wget", "curl"):
-                match = re.match(r"(\S+)(?:\s+(.+))?$", arg)
-                if not match:
-                    raise ModelError(f"{where}: #{macro} missing url")
-                url, file = match.group(1), match.group(2)
-                if file is None:
-                    file = url.rstrip().rsplit("/", 1)[-1] if "/" in url else ""
-                    if not file:
-                        raise ModelError(f"{where}: unable to extract basename of URL '{url}'")
-                try:
-                    arras.urls.download(url, file, overwrite=True)
-                except arras.urls.UrlError as err:
-                    raise ModelError(f"{where}: unable to save URL '{url}' as '{file}' ({err})") from err
-            elif macro == "output":
-                match = re.match(r'"([^"]+)"\s*(.*)$', arg)
-                if not match:
-                    raise ModelError(f"{where}: #output missing filename")
-                if match.group(2):
-                    raise ModelError(f"{where}: #output options '{match.group(2)}' are not supported")
-                self.outputs.append(match.group(1))
-            elif macro == "on_exit":
-                match = re.match(r"([-+]?\d+)\s+(\S.*)$", arg)
-                if not match:
-                    raise ModelError(f"{where}: #on_exit syntax error")
-                self.on_exit.append((int(match.group(1)), match.group(2)))
-            elif macro == "meta":
-                pass
-            elif macro in ("binpath", "libpath", "incpath"):
-                instead = {"binpath": "PATH", "libpath": "LDFLAGS", "incpath": "CXXFLAGS"}[macro]
-                raise ModelError(f"{where}: #{macro} is no longer supported, use {instead} environment variable instead")
-            elif macro == "done":
-                raise ModelError(f"{where}: #done without #for")
-            else:
-                raise ModelError(f"{where}: macro '#{macro}' is not supported")
-        except GlobalsError as err:
-            raise ModelError(f"{where}: {err}") from err
-
-    def _version_check(self, expression:str) -> bool:
-        """Test the version against a `#version` expression (gridlabd
-        `version_check()` in `source/version.cpp`)"""
-        criteria, invert, ok, done = 0, False, False, False
-        version = [int(self.globals.getvalue(f"version.{x}")) for x in ("major", "minor", "patch", "build")]
-        options = {"-lt": (-1, False), "-le": (1, True), "-eq": (0, False),
-            "-ge": (-1, True), "-gt": (1, False), "-ne": (0, True)}
-        for item in expression.split():
-            if item.startswith("-"):
-                if item not in options:
-                    raise ModelError(f"version_check(expression='{expression}'): expression '{item}' is invalid")
-                criteria, invert = options[item]
-                continue
-            match = re.match(r"(\d+)\.(\d+)(?:\.(\d+))?", item)
-            if match:
-                patch = int(match.group(3)) if match.group(3) is not None else version[2]
-                value1 = "%06u.%06u.%06u" % tuple(version[:3]) # pylint: disable=consider-using-f-string
-                value2 = f"{int(match.group(1)):06d}.{int(match.group(2)):06d}.{patch:06d}"
-            elif re.match(r"\d+", item):
-                build = int(re.match(r"\d+", item).group(0))
-                value1, value2 = f"{version[3]:06d}", f"{build:06d}"
-            else:
-                value1, value2 = str(self.globals.getvalue("version.branch")), item
-            result = (value1 > value2) - (value1 < value2)
-            ok |= (result == criteria) ^ invert
-            done = True
-        if not done:
-            raise ModelError(f"version_check(expression='{expression}'): expression is invalid")
-        return ok
-
-    def _directive(self, scanner:_Scanner) -> None:
-        if scanner.literal(";"):
-            return
-        start = scanner.pos
-        word = scanner.word(re.compile(r"[A-Za-z_]\w*"))
-        handlers = {
-            "clock": self._glm_clock,
-            "module": self._glm_module,
-            "class": self._glm_class,
-            "object": lambda s: self._instantiate(self._glm_object(s), None),
-            "global": self._glm_global,
-            "modify": self._glm_modify,
-            "schedule": self._glm_schedule,
-            "filter": self._glm_filter,
-        }
-        if word not in handlers:
-            raise scanner.error(f"'{word or scanner.token()}' is not a supported GLM directive", start)
-        handlers[word](scanner)
-
-    def _glm_clock(self, scanner:_Scanner) -> None:
-        scanner.expect("{", "after clock")
-        while not scanner.literal("}"):
-            pos = scanner.pos
-            key = scanner.word()
-            if key is None:
-                raise scanner.error("expected clock property")
-            value = scanner.value().strip("'\"")
-            key = {"timezone": "timezone_locale", "tz": "timezone_locale"}.get(key, key)
-            try:
-                self.globals.set(key, value)
-            except GlobalsError as err:
-                raise scanner.error(f"clock {key}: {err}", pos) from err
-
-    def _glm_module(self, scanner:_Scanner) -> None: # pylint: disable=too-many-branches
-        name = scanner.word(re.compile(r"[A-Za-z_][\w]*(?:::[A-Za-z_]\w*)?"))
-        if name is None:
-            raise scanner.error("expected module name")
-        url = None
-        if scanner.literal("@"):
-            pos = scanner.pos
-            url = _unquote(scanner.token()) if not scanner.peek('"') else scanner.quoted()
-            if not arras.urls.is_url(url[4:] if url.startswith("git+") else url):
-                raise scanner.error(f"module {name}: expected a URL in double quotes after '@'", pos)
-        try:
-            self.load_module(name, url=url)
-        except ModelError as err:
-            raise scanner.error(str(err)) from err
-        if scanner.literal(";"):
-            return
-        scanner.expect("{", f"to open module {name} block")
-        while not scanner.literal("}"):
-            pos = scanner.pos
-            key = scanner.word()
-            if key is None:
-                raise scanner.error(f"expected module {name} property")
-            value = scanner.value()
-            try:
-                if key in ("major", "minor"):
-                    self.modules[name][key] = int(value)
-                elif key == "class":
-                    oclass = Class.find(value, module=name) or Class(value, module=name)
-                    self._use_class(oclass)
-                else:
-                    gname = f"{name}::{key}"
-                    if not self.globals.isdefined(gname):
-                        self.globals.create(gname, value, ptype="char1024")
-                    else:
-                        self.globals.set(gname, value)
-            except (ValueError, GlobalsError, ClassError) as err:
-                raise scanner.error(f"module {name} {key}: {err}", pos) from err
-
-    def _glm_class(self, scanner:_Scanner) -> None:
-        pos = scanner.pos
-        name = scanner.word()
-        if name is None:
-            raise scanner.error("expected class name")
-        parent = inherit = None
-        if scanner.literal(":"):
-            inherit = scanner.word() or ""
-            parent = scanner.word()
-        try:
-            oclass = Class.declare(name, parent, inherit or "public") if parent else Class.declare(name)
-        except ClassError as err:
-            raise scanner.error(str(err), pos) from err
-        scanner.expect("{", f"to open class {name} block")
-        while not scanner.literal("}"):
-            pos = scanner.pos
-            item = scanner.statement()
-            try:
-                self._class_item(oclass, item)
-            except ClassError as err:
-                raise scanner.error(f"class {name}: {err}", pos) from err
-            except ModelError as err:
-                raise scanner.error(str(err), pos) from err
-        self._use_class(oclass)
-
-    @staticmethod
-    def _class_item(oclass:Class, item:str) -> None:
-        match = re.fullmatch(r"parent\s+(\S+)", item)
-        if match:
-            oclass.set_parent(match.group(1))
-            return
-        match = re.fullmatch(r"(on_\w+)\s+(.*)", item, re.DOTALL)
-        if match:
-            oclass.set_event(match.group(1), _unquote(match.group(2).strip()))
-            return
-        match = re.fullmatch(r"(\w+)\s*(?:\{([^}]*)\})?\s*([A-Za-z_][\w.]*)(?:\[([^\]]+)\])?", item)
-        if not match or match.group(1) not in PROPERTY_TYPES:
-            raise ModelError(f"class {oclass.name}: '{item}' is not a supported class member")
-        ptype, spec, pname, unit = match.groups()
-        keywords = None
-        if spec is not None:
-            keywords = {}
-            for part in (x.strip() for x in spec.split(",") if x.strip()):
-                kmatch = re.fullmatch(r"(\w+)\s*=\s*([-+]?(?:0[xX][0-9a-fA-F]+|\d+))", part)
-                if not kmatch:
-                    raise ModelError(f"class {oclass.name}: keyword '{part}' is not formatted as NAME=VALUE")
-                keywords[kmatch.group(1)] = int(kmatch.group(2), 0)
-        oclass.add_property(pname, ptype, unit=unit, keywords=keywords)
-
-    def _glm_object(self, scanner:_Scanner) -> _ObjectSpec:
-        pos = scanner.pos
-        spec = scanner.token()
-        match = re.fullmatch(r"([A-Za-z_][\w.]*)(?::(?:(\d+)\.\.(\d+)|\.\.(\d+)|(\d+)))?", spec)
-        if not match:
-            raise scanner.error(f"'{spec}' is not a valid object class and id", pos)
-        try:
-            oclass = self.find_class(match.group(1))
-        except ModelError as err:
-            raise scanner.error(str(err), pos) from err
-        first, last, count, single = match.group(2, 3, 4, 5)
-        if first is not None:
-            result = _ObjectSpec(oclass, int(first), int(last) - int(first) + 1, True, scanner.where(pos))
-        elif count is not None:
-            result = _ObjectSpec(oclass, None, int(count), False, scanner.where(pos))
-        else:
-            result = _ObjectSpec(oclass, None if single is None else int(single), 1, single is not None, scanner.where(pos))
-        scanner.expect("{", "to open object block")
-        while not scanner.literal("}"):
-            ppos = scanner.pos
-            key = scanner.word(re.compile(r"[A-Za-z_][\w.:]*"))
-            if key is None:
-                raise scanner.error("expected property name or nested object")
-            if key == "object":
-                result.children.append(self._glm_object(scanner))
-                scanner.literal(";")
-                continue
-            result.props.append((key, scanner.value(), scanner.where(ppos)))
-        return result
-
-    def _instantiate(self, spec:_ObjectSpec, parent:str|None) -> None: # pylint: disable=too-many-branches
-        for index in range(spec.count):
-            oid = None if spec.first is None else spec.first + index
-            name = None
-            for key, value, _ in spec.props:
-                if key == "name":
-                    name = value
-            used = self._ids()
-            try:
-                name, obj = self._new_object(spec.oclass, name, oid, {}, used, {})
-            except ModelError as err:
-                raise ModelError(f"{spec.where}: {err}") from err
-            if parent is not None:
-                obj["parent"] = parent
-            for key, value, where in spec.props:
-                if key == "name":
-                    continue
-                if key == "root":
-                    obj.pop("parent", None)
-                    continue
-                try:
-                    if value == "inherit" and key != "parent":
-                        value = self._get(self._object(obj.get("parent")), key) if obj.get("parent") else None
-                        if value is None:
-                            raise ModelError(f"cannot inherit {key}, the parent is not set or has no value")
-                    elif value.startswith("@") and re.fullmatch(r"@[A-Za-z_][\w.:]*", value) and self._ptype(obj.oclass, key) != "object":
-                        value = self._get(self._object(value[1:]), key)
-                    key, text = self._validate(obj, key, value)
-                    if key in obj and self._ptype(obj.oclass, key) == "method":
-                        text = f"{obj[key]},{text}"
-                    obj[key] = text
-                except ModelError as err:
-                    raise ModelError(f"{where}: {err}") from err
-            self._insert(name, obj)
-            for child in spec.children:
-                self._instantiate(child, name)
-
-    def _glm_global(self, scanner:_Scanner) -> None:
-        pos = scanner.pos
-        item = scanner.statement()
-        match = re.fullmatch(r"(\w+)\s+([\w.:]+)(?:\[([^\]]+)\])?\s+(.*)", item, re.DOTALL)
-        if not match or match.group(1) not in PROPERTY_TYPES:
-            raise scanner.error(f"global '{item}' is not formatted as TYPE NAME[UNIT] VALUE", pos)
-        ptype, name, unit, value = match.groups()
-        value = _unquote(value.strip())
-        try:
-            if self.globals.isdefined(name):
-                self.globals.set(name, value)
-            else:
-                self.globals.create(name, value, ptype=ptype, unit=unit)
-        except GlobalsError as err:
-            raise scanner.error(f"global {name}: {err}", pos) from err
-
-    def _glm_modify(self, scanner:_Scanner) -> None:
-        pos = scanner.pos
-        target = scanner.token()
-        value = scanner.value()
-        for index in [i for i, c in enumerate(target) if c == "."][::-1]:
-            name, key = target[:index], target[index+1:]
-            if name in self.objects:
-                break
-        else:
-            raise scanner.error(f"modify target '{target}' does not name an object property", pos)
-        try:
-            obj = self.objects[name]
-            key, text = self._validate(obj, key, value)
-            if key in READONLY: # pragma: no cover
-                raise ModelError(f"{name}.{key} cannot be modified")
-            obj[key] = text
-        except ModelError as err:
-            raise scanner.error(str(err), pos) from err
-
-    def _glm_schedule(self, scanner:_Scanner) -> None:
-        name = scanner.word()
-        if name is None:
-            raise scanner.error("expected schedule name")
-        self.schedules[name] = _dedent(scanner.block())
-
-    def _glm_filter(self, scanner:_Scanner) -> None:
-        pos = scanner.pos
-        text = scanner.statement()
-        match = re.match(r"([A-Za-z_]\w*)\s*\(", text)
-        if not match:
-            raise scanner.error(f"filter '{text}' is not formatted as NAME(...) = ...", pos)
-        self.filters[match.group(1)] = text
-
-    def _resolve(self) -> None:
-        known = set(self.objects)
-        for name, obj in self.objects.items():
-            self._check_refs(name, obj, known, {})
-
-    def write_glm(self, file:str|None=None) -> str:
-        """Write the model as GLM
-
-        The GLM holds the clock, the `PUBLIC` globals that differ from their
-        defaults (except `NOSAVE_GLOBALS`), modules and their globals, runtime classes and the
-        extended properties of module classes, schedules, filters, and
-        objects with their ids, in that order.
-
-        Arguments
-        ---------
-        - `file`: file name (default: only return the text)
-
-        Returns
-        -------
-        - `str`: the GLM text
-        """
-        out = ["// generated by arras.model\n"]
-        out.append(self._glm_clock_text())
-        out.append(self._glm_globals_text())
-        for name, info in self.modules.items():
-            items = [f"\t{key[len(name)+2:]} {_quote(self.globals.get(key))};\n"
-                for key in self.globals if key.startswith(f"{name}::") and self.globals.get(key) is not None]
-            head = f"module {name}" + (f" @ {_quote(info['url'])}" if info.get("url") else "")
-            out.append(f"{head} {{\n{''.join(items)}}}\n" if items else f"{head};\n")
-        for oclass in self._class_order():
-            out.append(_class_glm(oclass))
-        for name, text in self.schedules.items():
-            body = "".join(f"\t{line}\n" for line in text.split("\n"))
-            out.append(f"schedule {name} {{\n{body}}}\n")
-        for name, spec in self.filters.items():
-            out.append(f"filter {spec if isinstance(spec, str) else _filter_text(name, spec)};\n")
-        for name, obj in self.objects.items():
-            out.append(self._object_glm(name, obj))
-        text = "".join(out)
-        if file is not None:
-            with open(file, "w", encoding="utf-8") as fh:
-                fh.write(text)
-        return text
-
-    def _global_text(self, name:str) -> str|None:
-        """GLM text of a global; timestamps are written in UTC so that any
-        `timezone_locale` reads them back to the same time"""
-        var = self.globals.find(name)
-        if var is not None and var.ptype == "timestamp" and 0 < var.value < TS_NEVER:
-            return datetime.datetime.fromtimestamp(var.value, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
-        return self.globals.get(name)
-
-    def _glm_clock_text(self) -> str:
-        lines = [f"\t{key} {_quote(self._global_text(name))};\n"
-            for key, name in (("timezone","timezone_locale"), ("starttime","starttime"), ("stoptime","stoptime"))]
-        return "clock {\n" + "".join(lines) + "}\n"
-
-    def _glm_globals_text(self) -> str:
-        defaults = Model._default_globals
-        if defaults is None:
-            fresh = Globals()
-            defaults = Model._default_globals = {name: fresh.get(name) for name in fresh}
-        lines = []
-        for name in self.globals:
-            if "::" in name or name in ("timezone_locale", "starttime", "stoptime", "clock"):
-                continue
-            var = self.globals.find(name)
-            if var is None or var.name != name or var.access != "PUBLIC" or name in NOSAVE_GLOBALS:
-                continue
-            value = self._global_text(name)
-            if name not in defaults:
-                lines.append(f"#define {name}={value}\n")
-            elif value != defaults[name]:
-                lines.append(f"#set {name}={value}\n")
-        return "".join(lines)
-
-    @staticmethod
-    def _object_glm(name:str, obj:Object) -> str:
-        oclass = obj.oclass
-        cname = f"{oclass.module}.{oclass.name}" if oclass.module else oclass.name
-        lines = [f"object {cname}:{obj['id']} {{\n"]
-        if name != f"{oclass.name}:{obj['id']}":
-            lines.append(f"\tname {_quote(name)};\n")
-        for key, value in obj.items():
-            if key not in ("id", "class"):
-                lines.append(f"\t{key} {_quote(value)};\n")
-        lines.append("}\n")
-        return "".join(lines)
+def _converters():
+    """@private The `converters.arras` package, imported when first used
+    because it imports this module (decision 6.21)"""
+    try:
+        import converters.arras # pylint: disable=import-outside-toplevel
+    except ModuleNotFoundError as err:
+        if err.name not in ("converters", "converters.arras"):
+            raise
+        raise ModelError("reading and writing model files needs converters.arras "
+            "(pip install git+https://github.com/arras-energy/converters)") from err
+    return converters.arras
 
 def _parents(oclass:Class) -> list[Class]:
     result = []
@@ -2493,108 +1729,3 @@ def _lacks(oclass:Class, key:str) -> bool:
 
 def _event(key:str) -> bool:
     return key.startswith("on_") and key[3:] in EVENTS
-
-def _fetch(url:str, where:str) -> str:
-    """Download the text at `url` (GLM read from a URL, `#include [URL]`,
-    `#include "URL"`)"""
-    try:
-        return arras.urls.fetch_text(url)
-    except arras.urls.UrlError as err:
-        raise ModelError(f"{where}: unable to download '{url}' ({err})") from err
-
-def _uncomment(line:str) -> str:
-    """Remove a `//` comment that is not inside double quotes; in a macro
-    line (starting with `#`), only a `//` after whitespace starts a comment,
-    as in gridlabd's `buffer_read_alt()`, so that URLs are kept"""
-    if "//" not in line:
-        return line
-    macro = line.lstrip().startswith("#")
-    quote = False
-    for index, char in enumerate(line):
-        if char == '"' and (index == 0 or line[index-1] != "\\"):
-            quote = not quote
-        elif not quote and line.startswith("//", index) and (not macro or line[index-1].isspace()):
-            return line[:index]
-    return line
-
-def _unquote(text:str) -> str:
-    if len(text) >= 2 and text[0] == text[-1] == '"':
-        return re.sub(r"\\(.)", r"\1", text[1:-1])
-    return text
-
-def _quote(value:str|None) -> str:
-    """GLM text of a value"""
-    value = "" if value is None else value
-    if "\n" in value:
-        return '"""' + value.replace("\\", "\\\\").replace('"', '\\"') + '"""'
-    if value.startswith("{") and value.endswith("}"):
-        return value
-    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
-
-def _dedent(text:str) -> str:
-    lines = [line.rstrip() for line in text.strip("\n").split("\n")]
-    indent = min((len(x) - len(x.lstrip()) for x in lines if x.strip()), default=0)
-    return "\n".join(line[indent:] for line in lines).strip("\n")
-
-def _class_json(oclass:Class) -> dict:
-    """Class entry of gridlabd's JSON `classes` section (`write_classes()`)"""
-    result: dict[str,Any] = {}
-    if oclass.parent is not None:
-        result["parent"] = oclass.parent.name
-    result["trl"] = str(oclass.trl)
-    if oclass.module is not None:
-        result["module"] = oclass.module
-    for prop in oclass.properties():
-        item: dict[str,Any] = {"type": prop.ptype, "access": prop.access}
-        if prop.keywords:
-            item["keywords"] = {key: f"0x{value & 0xffffffff:x}" for key, value in prop.keywords.items()}
-        flags = "|".join(key for key in ("RECALC","CHARSET","EXTENDED","DEPRECATED","DEPRECATED_NONOTICE","REQUIRED","OUTPUT","DYNAMIC") if prop.has_flag(key))
-        if flags:
-            item["flags"] = flags
-        if prop.unit is not None:
-            item["unit"] = prop.unit
-        if prop.default is not None and prop.default != PROPERTY_TYPES[prop.ptype][1]:
-            item["default"] = prop.default
-        if prop.description is not None:
-            item["description"] = prop.description
-        result[prop.name] = item
-    return result
-
-def _class_glm(oclass:Class) -> str:
-    """GLM `class` block of a runtime class, or of the extended properties of
-    a module class (empty when a module class has none)"""
-    props = [prop for prop in oclass.properties() if oclass.module is None or prop.is_extended]
-    if oclass.module is not None and not props:
-        return ""
-    head = f"class {oclass.name}"
-    if oclass.module is None and oclass.parent is not None:
-        head += f" : {oclass.inherit or 'public'} {oclass.parent.name}"
-    lines = [head + " {\n"]
-    for prop in props:
-        if prop.keywords:
-            keys = ", ".join(f"{key}={value}" for key, value in prop.keywords.items())
-            lines.append(f"\t{prop.ptype} {{{keys}}} {prop.name};\n")
-        elif prop.unit is not None:
-            lines.append(f"\t{prop.ptype} {prop.name}[{prop.unit}];\n")
-        else:
-            lines.append(f"\t{prop.ptype} {prop.name};\n")
-    for event, script in oclass.events.items():
-        lines.append(f"\ton_{event} {_quote(script)};\n")
-    lines.append("}\n")
-    return "".join(lines)
-
-def _filter_text(name:str, spec:dict) -> str:
-    """GLM text of a filter from gridlabd JSON (as `converters/json2glm.py` writes it)"""
-    domain = spec["domain"]
-    options = "".join(f",{key}={spec[key]}" for key in ("minimum", "maximum", "resolution") if key in spec)
-    def poly(coefs):
-        terms = []
-        for n, coef in enumerate(coefs):
-            if n == 0:
-                terms.append(f"{coef:g}")
-            elif n == 1:
-                terms.append(f"{coef:+g}{domain}")
-            else:
-                terms.append(f"{coef:+g}{domain}^{n}")
-        return "".join(terms)
-    return f"{name}({domain},{spec['timestep']},{spec['timeskew']}{options}) = ({poly(spec['numerator'])}) / ({poly(spec['denominator'])})"

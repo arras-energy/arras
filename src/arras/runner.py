@@ -47,9 +47,9 @@ defined before a file name is set before the file is read.
 
 | Argument | Effect |
 | -------- | ------ |
-| `FILE.glm`, `FILE.json`, `URL` | read the file, or the `.glm` or `.json` file at an `http` or `https` URL, into the model (`Model.read()`) |
+| `FILE.glm`, `FILE.json`, `FILE.raw`, `FILE.py`, `URL` | read the file (GLM, gridlabd JSON, PSS/E RAW, or PYPOWER case), or the `.glm` or `.json` file at an `http` or `https` URL, into the model (`Model.read()`, `converters.arras`) |
 | `-D NAME=VALUE`, `--define NAME=VALUE`, `--define=NAME=VALUE` | set a global variable |
-| `-o FILE`, `--output FILE`, `--output=FILE` | write the model to FILE (`.glm` or `.json`) when the run ends |
+| `-o FILE`, `--output FILE`, `--output=FILE` | write the model to FILE (`.glm`, `.json`, or `.py`) when the run ends |
 | `-c`, `--check` | check the model (`Model.check()`) before the run; problems fail the load |
 | `-C`, `--compile` | load (and check) only; do not initialize or run |
 | `-I`, `--initialize` | load and initialize only; do not run the time series |
