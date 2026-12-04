@@ -18,7 +18,7 @@ Arras Energy includes a basic user interface that support the `arras` modules. R
 
 ```bash
 arras                        # the Arras Energy page, at http://localhost:8070/
-arras -P ieee13              # open project ieee13
+arras ieee13                 # open project ieee13 (same as arras -P ieee13)
 arras --run ieee13           # run the active model of project ieee13
 arras --run model.glm        # run a model file
 ```
@@ -38,13 +38,13 @@ See the [`arras.editor` documentation](https://arras-energy.github.io/arras/arra
 
 ```bash
 arras --run https://example.com/models/ieee13.glm                 # run a model at a URL
-arras -P https://github.com/OWNER/REPO/tree/main/studies/ieee13    # download a project and open it
+arras https://github.com/OWNER/REPO/tree/main/studies/ieee13       # download a project and open it
 ```
 
 - Models: `arras --run URL`, `Model(URL)`, and `Model.read()` read `.glm` and `.json` URLs. In GLM, `#include "URL"` reads a URL, and a relative `#include` in a model read from a URL is read relative to that URL.
 - Modules: `module NAME @ "URL";` installs a module that is not installed from a git repository, a GitHub repository or branch (`https://github.com/OWNER/REPO/tree/BRANCH`), an archive, or a wheel, with `pip`; the URL of a `.py` file is loaded as the Python module `NAME.py`. The URL must be in double quotes.
 - Data files: module packages that find their files with `arras.folders.findfile()`, such as the weather files of `climate`, read a URL in place of a file name.
-- Projects: the *Download…* button of the Project tab, `arras -P URL`, and `Workspace.download()` create a project from a zip or tar archive, a GitHub repository or folder, or one model. *Import URL…* downloads a file into a project folder.
+- Projects: the *Download…* button of the Project tab, `arras URL` (or `arras -P URL`), and `Workspace.download()` create a project from a zip or tar archive, a GitHub repository or folder, or one model. *Import URL…* downloads a file into a project folder.
 
 GitHub file pages (`https://github.com/OWNER/REPO/blob/BRANCH/PATH`) are read as their raw files. A downloaded model or module can run code, so read only URLs you trust. `ARRAS_URL_ACCESS=0` turns URL access off; `ARRAS_URL_TIMEOUT` and `ARRAS_URL_MAXSIZE` set the timeout (60 s) and the largest download (256 MiB).
 

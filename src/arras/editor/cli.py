@@ -8,8 +8,9 @@ Examples
 --------
 
     arras
+    arras ieee13
+    arras https://github.com/OWNER/REPO/tree/main/ieee13
     arras -P ieee13
-    arras -P https://github.com/OWNER/REPO/tree/main/ieee13
     arras --root ~/studies -p 8070 --no-browser
 
 `arras` opens the page unless `--run` is given (`arras.main`); `--edit` is
@@ -22,7 +23,12 @@ port, it opens the page there, with that server's token (`token_file()`),
 instead of starting another server. Module editors open only in the page
 (decision 16.1): `arras --edit FILE` is refused with a message saying so.
 
-`-P URL` downloads the project at an `http` or `https` URL into the
+`arras PROJECT` opens project `PROJECT`, as `-P PROJECT` does (decision
+16.29); an argument that is an existing file or a `.glm` or `.json` file
+name (and not a URL) is taken for a model file and refused, as above.
+`PROJECT` and `-P` together are refused.
+
+`-P URL` (or `arras URL`) downloads the project at an `http` or `https` URL into the
 projects folder (of the running server, if there is one) and opens it
 (`arras.editor.project.Workspace.download()`, decision 16.27); when a
 project downloaded from the same URL is already there, it opens that one.
@@ -255,8 +261,31 @@ def without_editor(modules:list[str]|None, available:dict[str, Editor]) -> str|N
     return (f"the installed {listed} provide{'s' if len(found) == 1 else ''} no editor; "
         f"a newer version may: python -m pip install --upgrade --force-reinstall --no-deps {command}")
 
+MODEL_FORMATS = ("glm", "json")
+"""Extensions of the model files that `arras FILE` refuses (decision 16.1)"""
+
+def is_model_file(arg:str) -> bool:
+    """Whether the positional argument of `arras ARG` names a model file,
+    which is refused (decision 16.1), rather than a project (16.29)
+
+    Arguments
+    ---------
+    - `arg`: the positional argument
+
+    Returns
+    -------
+    - `bool`: `True` when `arg` is not an `http` or `https` URL and is an
+      existing file or a file name ending in `.glm` or `.json`
+    """
+    if arras.urls.is_url(arg):
+        return False
+    return os.path.isfile(arg) or os.path.splitext(arg)[1][1:].lower() in MODEL_FORMATS
+
 def main(argv:list[str]|None=None) -> int:
     """Command line entry point of `arras` without `--run` (and of `arras --edit`)
+
+    `arras PROJECT` opens `PROJECT` as `arras -P PROJECT` does (decision
+    16.29); a model file in its place is refused (`is_model_file()`, 16.1).
 
     Arguments
     ---------
@@ -274,7 +303,8 @@ def main(argv:list[str]|None=None) -> int:
         epilog="To run a simulation instead: arras --run FILE|PROJECT [OPTIONS] (see "
             "https://arras-energy.github.io/arras/arras.html). See "
             "https://arras-energy.github.io/arras/arras/editor.html for full documentation.")
-    parser.add_argument("file", nargs="?", help=argparse.SUPPRESS) # removed (16.1): refused with a message
+    parser.add_argument("name", nargs="?", metavar="PROJECT",
+        help="project to open, or the URL of a project to download and open (same as -P)")
     parser.add_argument("-P", "--project", help="project to open, or the URL of a project to download and open")
     parser.add_argument("-r", "--root", default=DEFAULT_ROOT,
         help=f"projects folder (default {DEFAULT_ROOT}; set ARRAS_PROJECTS to change)")
@@ -288,11 +318,16 @@ def main(argv:list[str]|None=None) -> int:
     logging.getLogger().setLevel(logging.DEBUG if args.debug else logging.WARNING)
     logging.getLogger("werkzeug").setLevel(logging.INFO if args.debug else logging.WARNING)
     try:
-        if args.file:
-            raise ValueError(f"arras does not open '{args.file}' on its own: to run it, use arras --run "
-                f"{args.file}; module editors open only in the Arras Energy page (arras), where the file "
-                "can be added to a project")
-        return serve(args.root, args.host, args.port or DEFAULT_PORT, args.project, not args.no_browser)
+        project = args.project
+        if args.name:
+            if is_model_file(args.name): # 16.1
+                raise ValueError(f"arras does not open '{args.name}' on its own: to run it, use arras --run "
+                    f"{args.name}; module editors open only in the Arras Energy page (arras), where the file "
+                    "can be added to a project")
+            if project and project != args.name: # 16.29
+                raise ValueError(f"arras opens one project, not {args.name} and {project}")
+            project = args.name
+        return serve(args.root, args.host, args.port or DEFAULT_PORT, project, not args.no_browser)
     except Exception as err: # pylint: disable=broad-exception-caught
         if args.debug:
             raise
