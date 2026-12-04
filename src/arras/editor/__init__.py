@@ -5,8 +5,8 @@
 Syntax
 ------
 
-    arras [--edit] [-P|--project PROJECT] [-r|--root ROOT] [-p|--port PORT]
-          [--host HOST] [--no-browser] [--debug]
+    arras [--edit] [PROJECT|-P|--project PROJECT] [-r|--root ROOT]
+          [-p|--port PORT] [--host HOST] [--no-browser] [--debug]
 
 `arras` without `--run` (decision 2.1; `--edit` is optional) opens the
 Arras Energy page in a browser: a local server
@@ -17,14 +17,16 @@ model in the editor that the `arras-pypower` distribution provides (Arras
 PyPower), whose tabs and solver buttons appear in the page. Module
 editors open only in the page: `arras` does not open a file on its own
 (`UIDESIGN.md`); `arras --run FILE|PROJECT` runs a simulation instead
-(`arras.main`).
+(`arras.main`). `arras PROJECT` opens a project in the page.
 
 Options
 -------
 
-  - `-P|--project PROJECT`: project to open (must exist), or the `http` or
-    `https` URL of a project to download into the projects folder and open
-    (`arras.editor.project.Workspace.download()`)
+  - `PROJECT`, `-P|--project PROJECT`: project to open (must exist), or
+    the `http` or `https` URL of a project to download into the projects
+    folder and open (`arras.editor.project.Workspace.download()`). An
+    existing file or a `.glm` or `.json` file name in place of `PROJECT`
+    is refused; give `PROJECT` or `-P`, not both
 
   - `-r|--root ROOT`: projects folder (default `~/arras-projects`, or the
     `ARRAS_PROJECTS` environment variable); ignored when a running server

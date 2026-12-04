@@ -1,7 +1,7 @@
 """Arras command line processing
 
-`arras [OPTIONS]` (or `arras --edit [OPTIONS]`) opens the Arras Energy page
-(`arras.editor.cli`); `arras --run FILE|PROJECT [OPTIONS]` runs a simulation
+`arras [PROJECT] [OPTIONS]` (or `arras --edit [PROJECT] [OPTIONS]`) opens the
+Arras Energy page (`arras.editor.cli`), with project `PROJECT` open if named; `arras --run FILE|PROJECT [OPTIONS]` runs a simulation
 with `arras.runner.Runner` (decision 2.1).
 """
 

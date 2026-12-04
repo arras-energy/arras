@@ -2,12 +2,13 @@
 
 Syntax:
 
-    arras [--edit] [EDITOR OPTIONS ...]
+    arras [--edit] [PROJECT] [EDITOR OPTIONS ...]
     arras --run [OPTIONS ...] FILE1|URL1 [FILE2|URL2 [...]] [OPTIONS ...]
     arras --run [OPTIONS ...] PROJECT [--root ROOT] [OPTIONS ...]
 
 Without `--run`, the `arras` command opens the Arras Energy page in a
-browser (see `arras.editor`; `--edit` is optional). With `--run`, it reads
+browser (see `arras.editor`; `--edit` is optional), with project
+`PROJECT` open when one is named. With `--run`, it reads
 the model files named on the command line and solves the quasi-steady time
 series in Python with `arras.runner.Runner`; it does not run `gridlabd`.
 Arguments are processed in order.

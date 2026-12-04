@@ -252,6 +252,34 @@ def test_cli_errors(monkeypatch, tmp_path, capsys):
     assert arras.editor.cli.main(["-P", "missing", "-r", str(tmp_path / "root"), "-p", "1", "--no-browser"]) == 1
     assert "project 'missing' not found" in capsys.readouterr().err
 
+def test_cli_project_argument(monkeypatch, tmp_path, capsys):
+    """`arras PROJECT` opens a project as `arras -P PROJECT` does; a model file
+    in its place, or a different `-P`, is refused (16.1, 16.29)"""
+    calls = []
+    monkeypatch.setattr(arras.editor.cli, "serve",
+        lambda root, host, port, project, browser: calls.append((project, browser)) or 0)
+    root = str(tmp_path / "root")
+    assert arras.editor.cli.main(["ieee13", "-r", root, "--no-browser"]) == 0
+    assert arras.editor.cli.main(["-P", "ieee13", "-r", root]) == 0
+    assert arras.editor.cli.main(["ieee13", "-P", "ieee13", "-r", root]) == 0
+    url = "https://github.com/OWNER/REPO/tree/main/ieee13.glm"
+    assert arras.editor.cli.main([url, "-r", root]) == 0 # a URL names a project to download
+    assert calls == [("ieee13", False), ("ieee13", True), ("ieee13", True), (url, True)]
+    assert arras.editor.cli.main(["a", "-P", "b", "-r", root]) == 1
+    assert "opens one project, not a and b" in capsys.readouterr().err
+    for name in ("m.glm", "M.JSON", write(tmp_path / "case.txt", "x")):
+        assert arras.editor.cli.main([name, "-r", root]) == 1
+        assert "does not open" in capsys.readouterr().err
+    assert len(calls) == 4
+    assert arras.editor.cli.is_model_file("m.glm") and not arras.editor.cli.is_model_file("ieee13")
+    monkeypatch.setattr(arras.editor.cli, "main", lambda argv: calls.append(argv) or 0)
+    assert main(["ieee13"]) == 0 and calls[-1] == ["ieee13"] # through arras.main (2.1)
+
+def test_cli_project_argument_opens(tmp_path, capsys):
+    """`arras PROJECT` reaches `serve()`: an unknown project is refused"""
+    assert arras.editor.cli.main(["missing", "-r", str(tmp_path / "root"), "-p", "1", "--no-browser"]) == 1
+    assert "project 'missing' not found" in capsys.readouterr().err
+
 class FakeDist:
     name = "arras-tape"
     version = "0.0.0"
