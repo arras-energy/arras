@@ -263,7 +263,7 @@ def test_get_set(model):
         model.set_properties(["a", "b"], {"code": "y", "bustype": "XX"})
     assert model["a"]["code"] == "x"
     with pytest.raises(ModelError, match="is read-only"):
-        model._validate(model["a"], "id", "1")
+        model.validate(model["a"], "id", "1")
     model.set_property("a", "on_init", "python:m.f")
     assert model.get_property("a", "on_init") == "python:m.f"
     assert model.get_property("b", "on_commit") is None
@@ -384,6 +384,57 @@ def test_check(model):
     assert model.check() == ["a.parent: 'b' makes a parent loop", "b.parent: 'a' makes a parent loop"]
     model["a"]["parent"] = "zz"
     assert model.check() == ["a.parent: object 'zz' is not found"]
+
+def test_builder_api(model):
+    """The builder methods the converters.arras readers use (decision 6.21)"""
+    model.add_object("node", "a", phases="A")
+    pending = {}
+    used = model.object_ids()
+    name, obj = model.new_object("load", "b", None, {"parent": "a", "phases": "AN"}, used, pending)
+    assert (name, obj.id, dict(obj)) == ("b", 1, {"id": "1", "class": "load", "parent": "a", "phases": "AN"})
+    assert "b" not in model
+    model.check_references(name, obj, set(model.objects) | {name}, {name: obj})
+    with pytest.raises(ModelError, match="object 'a' is not found"):
+        model.check_references(name, obj, {name}, {name: obj})
+    model.insert_object(name, obj)
+    assert model.get_object("b") is obj and model.object_ids() == {0, 1}
+    assert model.property_type(obj.oclass, "phases") == "set"
+    assert model.property_type(obj.oclass, "parent") == "object"
+    assert model.property_type(obj.oclass, "nothing") is None
+    assert model.get_value(obj, "phases") == "AN"
+    assert model.get_value(obj, "nothing", missing="x") == "x"
+    assert model.validate(obj, "out", "NEVER") == ("out_svc", "NEVER")
+    with pytest.raises(ModelError, match="is read-only"):
+        model.validate(obj, "class", "node")
+    assert model.processes == []
+
+def test_builder_aliases():
+    """The private names converters.arras 26.0.0 calls stay until it calls
+    the builder API (decision 6.21)"""
+    for old, new in [("_use_class", "use_class"), ("_object", "get_object"), ("_new_object", "new_object"),
+            ("_insert", "insert_object"), ("_ids", "object_ids"), ("_check_refs", "check_references"),
+            ("_ptype", "property_type"), ("_get", "get_value"), ("_validate", "validate")]:
+        assert getattr(Model, old) is getattr(Model, new), old
+    m = Model()
+    assert m._processes is m.processes # pylint: disable=protected-access
+
+#
+# Files (converters.arras, decision 6.21)
+#
+def test_write_formats(model, tmp_path):
+    model.add_object("node", "a", phases="A")
+    text = model.write(str(tmp_path / "a.glm"))
+    assert text == (tmp_path / "a.glm").read_text() and "object powerflow.node:0" in text
+    assert json.loads(model.write(str(tmp_path / "a.json")))["objects"]["a"]["phases"] == "A"
+    with pytest.raises(ModelError, match="'raw' cannot be written"):
+        model.write(str(tmp_path / "a.raw"))
+    with pytest.raises(ModelError, match="file type '.txt' is not supported"):
+        model.write(str(tmp_path / "a.txt"))
+    with pytest.raises(ModelError, match="file type '.txt' is not supported"):
+        model.read(str(tmp_path / "a.txt"))
+    other = Model()
+    assert other.read(str(tmp_path / "a.glm")) is None
+    assert same(model, other)
 
 #
 # GLM
