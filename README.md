@@ -351,7 +351,7 @@ arras --run examples/pypower/case14.py
 arras --run examples/psse/wecc240.raw -o wecc240.glm
 ```
 
-Each folder's `README.md` records the source, copy date, contents, and license of its files. The taxonomy feeders are not read by `arras` yet; [`examples/taxonomy/README.md`](examples/taxonomy/README.md#status) lists the GLM constructs that block them.
+Each folder's `README.md` records the source, copy date, contents, and license of its files. The taxonomy feeders load with `arras-powerflow` installed once arras-energy/converters#15 is merged; [`examples/taxonomy/README.md`](examples/taxonomy/README.md#status) lists the gridlabd GLM constructs they need.
 
 ## Testing
 

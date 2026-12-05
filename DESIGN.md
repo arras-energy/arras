@@ -512,7 +512,7 @@ examples/          example models, each folder with a README.md (source, copy da
   powerworld/      PowerWorld auxiliary files (.aux)
   pslf/            GE PSLF EPC cases (.epc)
   psse/            PSS/E RAW cases (.raw)
-  taxonomy/        PNNL taxonomy feeders (.glm), not read by arras yet
+  taxonomy/        PNNL taxonomy feeders (.glm, module powerflow)
 ```
 
 Dependencies between modules (`runner` imports `model` when a `Runner`
@@ -665,11 +665,10 @@ Each module is checked against these gridlabd files (`master` 076e78a):
   accepts; the ported climate and tape autotests are changed for the
   first, the climate autotests for both (`src/climate/_test/data/README.md`
   in `arras-climate`, and `src/tape/_test/data/README.md` in `arras-tape`).
-- The taxonomy feeders in `examples/taxonomy/` are not read: besides
-  names with spaces, they use object headers with a colon and no id
-  (`object triplex_line_conductor:`, anonymous in gridlabd) and, in
-  `R3-12470-3.glm`, an id used twice (gridlabd keeps the later object),
-  which the GLM reader refuses (`examples/taxonomy/README.md`).
+- The GLM reader replaces each run of whitespace in an object name with
+  `_`, in the name and in references, because `arras` object names cannot
+  contain whitespace (arras-energy/converters#14); the taxonomy feeders in
+  `examples/taxonomy/` need it.
 - `arras` does not refresh `randomvar` properties, so the tape autotests
   (in `arras-tape`) that record them use a seeded Python handler (10.9); the climate tests
   (in `arras-climate`) still declare GLM stand-ins for the tape classes they use, which they

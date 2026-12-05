@@ -671,7 +671,7 @@ def test_glm_values(model):
     ("object node { code inherit; }", "cannot inherit code"),
     ("object node { code @zz; }", "object 'zz' is not found"),
     ("object node { parent zz; }", "object 'zz' is not found"),
-    ("object node:1 { }\nobject node:1 { }", "id 1 is already used"),
+    ("object node:1 { }\nobject node:1..2 { }", "id 1 is already used"),
     ("clock { starttime nonsense; }", "clock starttime"),
     ("clock { ; }", "expected clock property"),
     ("module ;", "expected module name"),

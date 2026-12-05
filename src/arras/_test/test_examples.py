@@ -5,8 +5,9 @@ date, and the license of its files, and lists every file. The PYPOWER,
 PowerWorld, PSLF, and PSS/E examples are read as `module pypower` objects,
 so those tests run only when the `arras-pypower` distribution is installed
 (CI installs no module distribution); they check the object counts listed
-in the folder's `README.md`. The taxonomy feeders are not read: see
-`examples/taxonomy/README.md`.
+in the folder's `README.md`. The taxonomy feeders are not read here: they
+need `arras-powerflow` and arras-energy/converters#15 (see
+`examples/taxonomy/README.md`).
 """
 # pylint: disable=missing-function-docstring,line-too-long
 

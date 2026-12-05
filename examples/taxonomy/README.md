@@ -42,25 +42,33 @@ warnings in `gridlabd`.
 
 ## Status
 
-`arras` does not read these files yet (checked 2026-12-05 with `arras`
-26.0.0 and `converters` at `58516f0`). They use three GLM constructs that
-the `gridlabd` loader accepts (`source/load.cpp`) and the `arras` GLM
-reader (`converters.arras.glm`) refuses:
+The feeders load in `arras` with `arras-powerflow` installed once
+arras-energy/converters#15 is merged (checked 2026-12-05 with `arras`
+26.0.0 and that branch of `converters`; the largest, `R3-12470-3.glm`,
+takes about 10 s). They use GLM that the `gridlabd` loader
+(`source/load.cpp`, `source/convert.cpp`) accepts and that the `arras`
+GLM reader (`converters.arras.glm`) refused before that PR
+(arras-energy/converters#14):
 
-1. An object header with a colon and no id, `object triplex_line_conductor:`,
-   which `GldLoader::object_name_id()` reads as an anonymous object. All 23
-   files have one. `arras` raises `'triplex_line_conductor:' is not a valid
-   object class and id`.
-2. Object names with spaces and slashes, such as `name TLC 1/0 AA triplex;`
-   (21 files) and `name triplex_1/0 AA;` (`R1-12470-1.glm`,
-   `R1-25000-5.glm`), quoted or not. `arras` raises `object name ... is not
-   valid` (a known difference, listed in `DESIGN.md`).
-3. Two objects with the same id, `object overhead_line:10716` at lines
-   24104 and 38134 of `R3-12470-3.glm`; `GldLoader::load_set_index()`
-   keeps the later one. `arras` raises `object id 10716 is already used`.
+1. An object header with a colon and no id, `object triplex_line_conductor:`
+   (all 23 files), which `GldLoader::object_name_id()` reads as an
+   anonymous object.
+2. Object names with whitespace, `name TLC 1/0 AA triplex;` (21 files) and
+   `name triplex_1/0 AA;` (`R1-12470-1.glm`, `R1-25000-5.glm`). `arras`
+   object names cannot contain whitespace, so the reader replaces each run
+   of whitespace with `_` (`TLC_1/0_AA_triplex`) in the name and in the
+   references to it, and logs a warning.
+3. `CLASS:ID` references to named objects, such as `configuration
+   regulator_configuration:4384;` for the object named `feeder_reg_cfg`
+   (all 23 files), which gridlabd resolves through its load index.
+4. Two objects with the same id, `object overhead_line:10716` at lines
+   24104 and 38134 of `R3-12470-3.glm`. The later one gets the next free
+   id, with a warning, and `overhead_line:10716` references name it, as in
+   gridlabd.
+5. Integers written as decimals, `neutral_strands 16.0;` (all 23 files),
+   which `convert_to_int16()` reads with `sscanf`.
 
-The files are kept as `gridlabd` reads them so that they test the reader
-when it accepts these constructs.
+The files are kept unchanged, as `gridlabd` reads them.
 
 Reference: K. P. Schneider et al., "Modern Grid Initiative Distribution
 Taxonomy Final Report," PNNL-18035, November 2008,

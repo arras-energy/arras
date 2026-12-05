@@ -11,7 +11,7 @@ copied, what they contain, and their license.
 | [`powerworld/`](powerworld/) | PowerWorld auxiliary file (`.aux`) | `converters.arras.powerworld` | IEEE 14-bus case and a 4-bus feature case |
 | [`pslf/`](pslf/) | GE PSLF EPC case (`.epc`) | `converters.arras.pslf` | IEEE 14-bus case and a 6-bus feature case |
 | [`psse/`](psse/) | PSS/E RAW case (`.raw`) | `converters.arras.psse` | IEEE 14-bus case (rev 33), a 3-bus rev 35 case, and the NREL reduced WECC 240-bus case |
-| [`taxonomy/`](taxonomy/) | GridLAB-D model (`.glm`) | `converters.arras.glm` | the 23 PNNL prototypical (taxonomy) distribution feeders |
+| [`taxonomy/`](taxonomy/) | GridLAB-D model (`.glm`) | `converters.arras.glm` | the 23 PNNL prototypical (taxonomy) distribution feeders (`module powerflow`) |
 
 ## Use
 
@@ -38,6 +38,6 @@ Every file in `pypower/`, `powerworld/`, `pslf/`, and `psse/` is read by
 `src/arras/_test/test_examples.py` repeats the check when `arras-pypower`
 is installed).
 
-The taxonomy feeders are copied unchanged and are not read by `arras` yet:
-they use GLM that `gridlabd` accepts and the `arras` GLM reader refuses.
-See [`taxonomy/README.md`](taxonomy/README.md#status).
+The taxonomy feeders are copied unchanged. They load with `arras-powerflow`
+installed once arras-energy/converters#15 is merged; see
+[`taxonomy/README.md`](taxonomy/README.md#status).

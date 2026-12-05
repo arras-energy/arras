@@ -48,7 +48,7 @@ Fast tests of the example models in `examples/`:
   distribution), each PYPOWER, PowerWorld, PSLF, and PSS/E example is read
   by `arras.Model` as `module pypower` objects, with the object count its
   folder's `README.md` lists; the taxonomy feeders are not read
-  (`examples/taxonomy/README.md`).
+  here (they need `arras-powerflow`; `examples/taxonomy/README.md`).
 
 Run it alone with:
 
