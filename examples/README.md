@@ -12,6 +12,7 @@ copied, what they contain, and their license.
 | [`pslf/`](pslf/) | GE PSLF EPC case (`.epc`) | `converters.arras.pslf` | IEEE 14-bus case and a 6-bus feature case |
 | [`psse/`](psse/) | PSS/E RAW case (`.raw`) | `converters.arras.psse` | IEEE 14-bus case (rev 33), a 3-bus rev 35 case, and the NREL reduced WECC 240-bus case |
 | [`cyme/`](cyme/) | CYME network database (`.mdb`) | `converters.arras.cyme` | the IEEE 13- and 123-node test feeders (`module powerflow`) |
+| [`dew/`](dew/) | EDD DEW/ISM model (`.dew`) with its equipment database (`.xlsx`) | `converters.arras.dew` | the IEEE 13-node test feeder (`module powerflow`) |
 | [`taxonomy/`](taxonomy/) | GridLAB-D model (`.glm`) | `converters.arras.glm` | the 23 PNNL prototypical (taxonomy) distribution feeders (`module powerflow`) |
 
 ## Use
@@ -23,11 +24,13 @@ distribution, which `arras` installs the first time a model loads
 
 The CYME databases are read as `module powerflow` objects, which need the
 `arras-powerflow` distribution (installed the same way), and the
-`converters` of arras-energy/converters#17.
+`converters` of arras-energy/converters#17. The DEW model is read the
+same way, with the `converters` of arras-energy/converters#21.
 
 ```bash
 arras --run examples/pypower/case14.py          # solve a case
 arras --run examples/cyme/IEEE-13-cyme.mdb -o ieee13.glm   # convert a CYME feeder to GLM
+arras --run examples/dew/ieee13.dew -o ieee13.glm          # convert a DEW feeder to GLM
 arras --run examples/psse/wecc240.raw -o wecc240.glm   # convert a case to GLM
 ```
 
@@ -46,6 +49,9 @@ is installed).
 
 The CYME databases load and solve with `arras-powerflow` installed once
 arras-energy/converters#17 is merged; see [`cyme/README.md`](cyme/README.md#status).
+The DEW model loads and solves once arras-energy/converters#21 is merged;
+it was written for the converter tests, not by DEW (see
+[`dew/README.md`](dew/README.md#status)).
 
 The taxonomy feeders are copied unchanged. They load with `arras-powerflow`
 installed once arras-energy/converters#15 is merged; see

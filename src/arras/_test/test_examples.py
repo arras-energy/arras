@@ -8,7 +8,10 @@ so those tests run only when the `arras-pypower` distribution is installed
 in the folder's `README.md`. The CYME databases are read as
 `module powerflow` objects when the `arras-powerflow` distribution is
 installed and the installed `converters` reads `.mdb` files
-(arras-energy/converters#17). The taxonomy feeders are not read here: they
+(arras-energy/converters#17), and the DEW models likewise when it reads
+`.dew` files (arras-energy/converters#21); a DEW model's equipment
+database (`.xlsx`) is listed in the folder's `README.md` but is not a
+model. The taxonomy feeders are not read here: they
 need `arras-powerflow` and arras-energy/converters#15 (see
 `examples/taxonomy/README.md`).
 """
@@ -25,7 +28,7 @@ from arras.oclass import Class
 from arras.model import Model
 
 EXAMPLES = os.path.join(os.path.dirname(__file__), "..", "..", "..", "examples")
-FOLDERS = ["pypower", "powerworld", "pslf", "psse", "cyme", "taxonomy"]
+FOLDERS = ["pypower", "powerworld", "pslf", "psse", "cyme", "dew", "taxonomy"]
 TRANSMISSION = ["pypower", "powerworld", "pslf", "psse"]
 
 try:
@@ -38,8 +41,9 @@ try:
     importlib.metadata.distribution("arras-powerflow")
     import converters.arras
     HAS_CYME = "mdb" in converters.arras.FORMATS
+    HAS_DEW = "dew" in converters.arras.FORMATS
 except (importlib.metadata.PackageNotFoundError, ImportError):
-    HAS_CYME = False
+    HAS_CYME = HAS_DEW = False
 
 pytestmark = pytest.mark.skipif(not os.path.isdir(EXAMPLES), reason="examples/ is not in this checkout")
 
@@ -48,8 +52,9 @@ def readme(folder):
         return fh.read()
 
 def models(folder):
+    """The model files of a folder (not READMEs or DEW equipment databases)"""
     return sorted(os.path.basename(x) for x in glob.glob(os.path.join(EXAMPLES, folder, "*.*"))
-        if not x.endswith(".md"))
+        if not x.endswith((".md", ".xlsx")))
 
 def counts(folder):
     """{file: objects} from the README table rows whose last column is a count"""
@@ -71,6 +76,8 @@ def test_readme(folder):
     for item in ("Source", "Copied", "License"):
         assert f"| {item} |" in text, f"{folder}/README.md has no {item} row"
     assert sorted(counts(folder)) == models(folder), f"{folder}/README.md does not list every file"
+    for name in glob.glob(os.path.join(EXAMPLES, folder, "*.xlsx")):
+        assert f"`{os.path.basename(name)}`" in text, f"{folder}/README.md does not list {os.path.basename(name)}"
 
 @pytest.mark.skipif(not HAS_PYPOWER, reason="arras-pypower is not installed")
 @pytest.mark.parametrize("path", [f"{folder}/{name}" for folder in TRANSMISSION for name in models(folder)]
@@ -87,3 +94,10 @@ def test_read_cyme(name):
     model = Model(os.path.join(EXAMPLES, "cyme", name))
     assert "powerflow" in model.modules
     assert len(list(model.object_ids())) == counts("cyme")[name]
+
+@pytest.mark.skipif(not HAS_DEW, reason="arras-powerflow is not installed, or converters does not read DEW models")
+@pytest.mark.parametrize("name", models("dew") if os.path.isdir(EXAMPLES) else [])
+def test_read_dew(name):
+    model = Model(os.path.join(EXAMPLES, "dew", name))
+    assert "powerflow" in model.modules
+    assert len(list(model.object_ids())) == counts("dew")[name]
