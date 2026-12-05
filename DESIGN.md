@@ -1,4 +1,4 @@
-# arras-energy/arras — package design (draft 22)
+# arras-energy/arras — package design (draft 23)
 
 Status: decisions recorded from the code as merged through #16, 2026-11-23;
 modules and solver dispatch (`arras.module`, #22) added 2026-11-23;
@@ -32,7 +32,8 @@ models, included files, modules, data files, and projects from URLs (`arras.urls
 the module `preinit` and `postinit` events that set the module initialization order (decision 7.11, 2.5, 2.6, 7.3, 7.4 edited, #57), 2026-12-03 (draft 18);
 the vendored PYPOWER moved to `arras-energy/arras-pypower` as `pypower._pypower`, and numpy and scipy are no longer dependencies (decision 1.19, #108), 2026-12-03 (draft 19);
 decision 1.17 rescinded: module distributions list the module distributions they import, and module installs install a module's dependencies without replacing the running `arras` (decisions 1.17, 6.17, #132), 2026-12-03 (draft 20);
-model files read and written by `converters.arras` (arras-energy/converters), PSS/E RAW and PYPOWER files read as `module pypower` objects, and the `Model` builder API (decision 6.21, #136), 2026-12-04 (draft 22)
+model files read and written by `converters.arras` (arras-energy/converters), PSS/E RAW and PYPOWER files read as `module pypower` objects, and the `Model` builder API (decision 6.21, #136), 2026-12-04 (draft 22);
+example models in `examples/` (PYPOWER, PowerWorld, PSLF, PSS/E, and the taxonomy feeders), 2026-12-05 (draft 23)
 
 ## Purpose
 
@@ -489,7 +490,7 @@ src/arras/
     _save.py       python -m arras.editor._save: save_model()'s merge (16.13)
     _modules.py    python -m arras.editor._modules: module_info(), set_globals(), remove_module() (16.17, 16.18)
     static/        index.html, app.js, style.css (the Arras Energy page, UIDESIGN.md); text.html, text.js (text editor); vendor/ (Plotly for Results plots, 16.19)
-  _test/           pytest tests, one test_<module>.py per module
+  _test/           pytest tests, one test_<module>.py per module; test_examples.py checks examples/
     data/          gridlabd-written test inputs (case14.json)
 
 # moved: src/assert/ is in arras-energy/arras-assert (distribution
@@ -505,6 +506,13 @@ src/arras/
 # arras-powerflow, decision group 12), installed by install_module() (6.17)
 # moved: src/generators/ is in arras-energy/arras-generators (distribution
 # arras-generators, decision group 13), installed by install_module() (6.17)
+
+examples/          example models, each folder with a README.md (source, copy date, license)
+  pypower/         PYPOWER 5.1.16 built-in cases (.py)
+  powerworld/      PowerWorld auxiliary files (.aux)
+  pslf/            GE PSLF EPC cases (.epc)
+  psse/            PSS/E RAW cases (.raw)
+  taxonomy/        PNNL taxonomy feeders (.glm), not read by arras yet
 ```
 
 Dependencies between modules (`runner` imports `model` when a `Runner`
@@ -657,6 +665,11 @@ Each module is checked against these gridlabd files (`master` 076e78a):
   accepts; the ported climate and tape autotests are changed for the
   first, the climate autotests for both (`src/climate/_test/data/README.md`
   in `arras-climate`, and `src/tape/_test/data/README.md` in `arras-tape`).
+- The taxonomy feeders in `examples/taxonomy/` are not read: besides
+  names with spaces, they use object headers with a colon and no id
+  (`object triplex_line_conductor:`, anonymous in gridlabd) and, in
+  `R3-12470-3.glm`, an id used twice (gridlabd keeps the later object),
+  which the GLM reader refuses (`examples/taxonomy/README.md`).
 - `arras` does not refresh `randomvar` properties, so the tape autotests
   (in `arras-tape`) that record them use a seeded Python handler (10.9); the climate tests
   (in `arras-climate`) still declare GLM stand-ins for the tape classes they use, which they
