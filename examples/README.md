@@ -13,6 +13,7 @@ copied, what they contain, and their license.
 | [`psse/`](psse/) | PSS/E RAW case (`.raw`) | `converters.arras.psse` | IEEE 14-bus case (rev 33), a 3-bus rev 35 case, and the NREL reduced WECC 240-bus case |
 | [`cyme/`](cyme/) | CYME network database (`.mdb`) | `converters.arras.cyme` | the IEEE 13- and 123-node test feeders (`module powerflow`) |
 | [`synergee/`](synergee/) | SynerGEE (Synergi Electric) model database and warehouse (`.mdb`) | `converters.arras.synergee` | NREL DiTTo's Synergi sample, a 12.47/11.5 kV Hawaiian Electric feeder (`module powerflow`) |
+| [`dew/`](dew/) | EDD DEW/ISM model (`.dew`) with its equipment database (`.xlsx`) | `converters.arras.dew` | the IEEE 13-node test feeder (`module powerflow`) |
 | [`taxonomy/`](taxonomy/) | GridLAB-D model (`.glm`) | `converters.arras.glm` | the 23 PNNL prototypical (taxonomy) distribution feeders (`module powerflow`) |
 
 ## Use
@@ -29,11 +30,15 @@ The CYME databases are read as `module powerflow` objects, which need the
 database is read the same way with a `converters` that includes
 `converters.arras.synergee` (arras-energy/converters#19), which finds
 its warehouse, `Warehouse.mdb`, in the same folder.
+The DEW model is read the same way with a `converters` that
+includes `converters.arras.dew` (arras-energy/converters#21), which
+finds its equipment database, `ieee13.xlsx`, in the same folder.
 
 ```bash
 arras --run examples/pypower/case14.py          # solve a case
 arras --run examples/cyme/IEEE-13-cyme.mdb -o ieee13.glm   # convert a CYME feeder to GLM
 arras --run examples/synergee/m4.mdb -o m4.glm   # convert a SynerGEE feeder to GLM
+arras --run examples/dew/ieee13.dew -o ieee13.glm   # convert a DEW feeder to GLM
 arras --run examples/psse/wecc240.raw -o wecc240.glm   # convert a case to GLM
 ```
 
@@ -54,6 +59,9 @@ The CYME databases load and solve with `arras-powerflow` installed (reader
 `converters.arras.cyme`, arras-energy/converters#17); see [`cyme/README.md`](cyme/README.md#status).
 The SynerGEE feeder loads and solves once arras-energy/converters#19 is
 merged; see [`synergee/README.md`](synergee/README.md#status).
+The DEW model loads and solves once arras-energy/converters#21 is merged;
+it was written for the converter tests, not by DEW (see
+[`dew/README.md`](dew/README.md#status)).
 
 The taxonomy feeders are copied unchanged. They load with `arras-powerflow`
 installed once arras-energy/converters#15 is merged; see

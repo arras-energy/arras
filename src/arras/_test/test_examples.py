@@ -10,7 +10,9 @@ in the folder's `README.md`. The CYME databases are read as
 installed and the installed `converters` reads `.mdb` files
 (arras-energy/converters#17), and the SynerGEE model database when it has
 the `synergee` format (arras-energy/converters#19); its warehouse is not
-a model by itself, so its README row has no object count. The taxonomy feeders are not read here: they
+a model by itself, so its README row has no object count. The DEW model is
+read likewise when it has the `dew` format (arras-energy/converters#21); its
+equipment database (`.xlsx`) row has no object count either. The taxonomy feeders are not read here: they
 need `arras-powerflow` and arras-energy/converters#15 (see
 `examples/taxonomy/README.md`).
 """
@@ -27,7 +29,7 @@ from arras.oclass import Class
 from arras.model import Model
 
 EXAMPLES = os.path.join(os.path.dirname(__file__), "..", "..", "..", "examples")
-FOLDERS = ["pypower", "powerworld", "pslf", "psse", "cyme", "synergee", "taxonomy"]
+FOLDERS = ["pypower", "powerworld", "pslf", "psse", "cyme", "synergee", "dew", "taxonomy"]
 TRANSMISSION = ["pypower", "powerworld", "pslf", "psse"]
 
 try:
@@ -41,8 +43,9 @@ try:
     import converters.arras
     HAS_CYME = "mdb" in converters.arras.FORMATS
     HAS_SYNERGEE = "synergee" in converters.arras.FORMATS
+    HAS_DEW = "dew" in converters.arras.FORMATS
 except (importlib.metadata.PackageNotFoundError, ImportError):
-    HAS_CYME = HAS_SYNERGEE = False
+    HAS_CYME = HAS_SYNERGEE = HAS_DEW = False
 
 pytestmark = pytest.mark.skipif(not os.path.isdir(EXAMPLES), reason="examples/ is not in this checkout")
 
@@ -101,3 +104,10 @@ def test_read_synergee(name):
     model = Model(os.path.join(EXAMPLES, "synergee", name))
     assert "powerflow" in model.modules
     assert len(list(model.object_ids())) == counts("synergee")[name]
+
+@pytest.mark.skipif(not HAS_DEW, reason="arras-powerflow is not installed, or converters does not read DEW models")
+@pytest.mark.parametrize("name", sorted(counts("dew")) if os.path.isdir(EXAMPLES) else [])
+def test_read_dew(name):
+    model = Model(os.path.join(EXAMPLES, "dew", name))
+    assert "powerflow" in model.modules
+    assert len(list(model.object_ids())) == counts("dew")[name]

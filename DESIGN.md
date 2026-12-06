@@ -1,4 +1,4 @@
-# arras-energy/arras — package design (draft 25)
+# arras-energy/arras — package design (draft 26)
 
 Status: decisions recorded from the code as merged through #16, 2026-11-23;
 modules and solver dispatch (`arras.module`, #22) added 2026-11-23;
@@ -35,7 +35,8 @@ decision 1.17 rescinded: module distributions list the module distributions they
 model files read and written by `converters.arras` (arras-energy/converters), PSS/E RAW and PYPOWER files read as `module pypower` objects, and the `Model` builder API (decision 6.21, #136), 2026-12-04 (draft 22);
 example models in `examples/` (PYPOWER, PowerWorld, PSLF, PSS/E, and the taxonomy feeders), 2026-12-05 (draft 23);
 CYME network database examples in `examples/cyme/`, read by `converters.arras.cyme` (arras-energy/converters#17, #140), 2026-12-05 (draft 24);
-SynerGEE model database examples in `examples/synergee/`, read by `converters.arras.synergee` (arras-energy/converters#19, #142), 2026-12-05 (draft 25)
+SynerGEE model database examples in `examples/synergee/`, read by `converters.arras.synergee` (arras-energy/converters#19, #142), 2026-12-05 (draft 25);
+an EDD DEW/ISM model example in `examples/dew/`, read by `converters.arras.dew` (arras-energy/converters#21, #143), 2026-12-05 (draft 26)
 
 ## Purpose
 
@@ -516,6 +517,7 @@ examples/          example models, each folder with a README.md (source, copy da
   psse/            PSS/E RAW cases (.raw)
   cyme/            CYME network databases (.mdb, module powerflow)
   synergee/        SynerGEE model database and warehouse (.mdb, module powerflow)
+  dew/             EDD DEW/ISM models (.dew, with their .xlsx equipment databases, module powerflow)
   taxonomy/        PNNL taxonomy feeders (.glm, module powerflow)
 ```
 

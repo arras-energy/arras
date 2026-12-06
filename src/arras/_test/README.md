@@ -53,7 +53,8 @@ Fast tests of the example models in `examples/`:
   `module powerflow` objects, with the object count its `README.md`
   lists, and so is the SynerGEE model database when the `converters`
   has the `synergee` format (arras-energy/converters#19; the warehouse
-  row has no count); the taxonomy feeders are not read here (they need
+  row has no count), and the DEW model when it has the `dew` format
+  (arras-energy/converters#21; the database row has no count); the taxonomy feeders are not read here (they need
   `arras-powerflow`; `examples/taxonomy/README.md`).
 
 Run it alone with:
