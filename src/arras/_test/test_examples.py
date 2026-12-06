@@ -5,7 +5,10 @@ date, and the license of its files, and lists every file. The PYPOWER,
 PowerWorld, PSLF, and PSS/E examples are read as `module pypower` objects,
 so those tests run only when the `arras-pypower` distribution is installed
 (CI installs no module distribution); they check the object counts listed
-in the folder's `README.md`. The taxonomy feeders are not read here: they
+in the folder's `README.md`. The CYME databases are read as
+`module powerflow` objects when the `arras-powerflow` distribution is
+installed and the installed `converters` reads `.mdb` files
+(arras-energy/converters#17). The taxonomy feeders are not read here: they
 need `arras-powerflow` and arras-energy/converters#15 (see
 `examples/taxonomy/README.md`).
 """
@@ -22,7 +25,7 @@ from arras.oclass import Class
 from arras.model import Model
 
 EXAMPLES = os.path.join(os.path.dirname(__file__), "..", "..", "..", "examples")
-FOLDERS = ["pypower", "powerworld", "pslf", "psse", "taxonomy"]
+FOLDERS = ["pypower", "powerworld", "pslf", "psse", "cyme", "taxonomy"]
 TRANSMISSION = ["pypower", "powerworld", "pslf", "psse"]
 
 try:
@@ -30,6 +33,13 @@ try:
     HAS_PYPOWER = True
 except importlib.metadata.PackageNotFoundError:
     HAS_PYPOWER = False
+
+try:
+    importlib.metadata.distribution("arras-powerflow")
+    import converters.arras
+    HAS_CYME = "mdb" in converters.arras.FORMATS
+except (importlib.metadata.PackageNotFoundError, ImportError):
+    HAS_CYME = False
 
 pytestmark = pytest.mark.skipif(not os.path.isdir(EXAMPLES), reason="examples/ is not in this checkout")
 
@@ -70,3 +80,10 @@ def test_read(path):
     model = Model(os.path.join(EXAMPLES, folder, name))
     assert "pypower" in model.modules
     assert len(list(model.object_ids())) == counts(folder)[name]
+
+@pytest.mark.skipif(not HAS_CYME, reason="arras-powerflow is not installed, or converters does not read CYME databases")
+@pytest.mark.parametrize("name", models("cyme") if os.path.isdir(EXAMPLES) else [])
+def test_read_cyme(name):
+    model = Model(os.path.join(EXAMPLES, "cyme", name))
+    assert "powerflow" in model.modules
+    assert len(list(model.object_ids())) == counts("cyme")[name]

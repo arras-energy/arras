@@ -47,8 +47,12 @@ Fast tests of the example models in `examples/`:
 - with `arras-pypower` installed (not in CI, which installs no module
   distribution), each PYPOWER, PowerWorld, PSLF, and PSS/E example is read
   by `arras.Model` as `module pypower` objects, with the object count its
-  folder's `README.md` lists; the taxonomy feeders are not read
-  here (they need `arras-powerflow`; `examples/taxonomy/README.md`).
+  folder's `README.md` lists;
+- with `arras-powerflow` installed and a `converters` that reads CYME
+  databases (arras-energy/converters#17), each CYME example is read as
+  `module powerflow` objects, with the object count its `README.md`
+  lists; the taxonomy feeders are not read here (they need
+  `arras-powerflow`; `examples/taxonomy/README.md`).
 
 Run it alone with:
 
