@@ -37,6 +37,23 @@ written to `~/.arras`. The URL tests (`test_urls.py`,
 local HTTP server on `127.0.0.1` with `NO_PROXY` set for it, so they use no
 network either.
 
+test_examples.py
+----------------
+
+Fast tests of the example models in `examples/`:
+
+- each example folder has a `README.md` with Source, Copied, and License
+  rows that lists every file of the folder;
+- with `arras-pypower` installed (not in CI, which installs no module
+  distribution), each PYPOWER, PowerWorld, PSLF, and PSS/E example is read
+  by `arras.Model` as `module pypower` objects, with the object count its
+  folder's `README.md` lists; the taxonomy feeders are not read
+  here (they need `arras-powerflow`; `examples/taxonomy/README.md`).
+
+Run it alone with:
+
+	pytest src/arras/_test/test_examples.py
+
 test_folders.py
 ---------------
 

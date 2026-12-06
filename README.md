@@ -342,6 +342,17 @@ True
 
 See the [`arras.runner` documentation](https://arras-energy.github.io/arras/arras/runner.html) for the command line options, the synchronization passes, the handler rules, and the differences from gridlabd.
 
+## Examples
+
+The [`examples/`](examples/) folder holds network models in the formats that `arras` reads: the PYPOWER built-in cases (`examples/pypower`), PowerWorld auxiliary files (`examples/powerworld`), GE PSLF EPC cases (`examples/pslf`), PSS/E RAW cases (`examples/psse`), and the PNNL taxonomy feeders in GLM (`examples/taxonomy`). The transmission cases are read as `module pypower` objects, so they need `arras-pypower`:
+
+```bash
+arras --run examples/pypower/case14.py
+arras --run examples/psse/wecc240.raw -o wecc240.glm
+```
+
+Each folder's `README.md` records the source, copy date, contents, and license of its files. The taxonomy feeders load with `arras-powerflow` installed once arras-energy/converters#15 is merged; [`examples/taxonomy/README.md`](examples/taxonomy/README.md#status) lists the gridlabd GLM constructs they need.
+
 ## Testing
 
 ```bash
