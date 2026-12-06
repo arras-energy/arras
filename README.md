@@ -351,7 +351,7 @@ arras --run examples/pypower/case14.py
 arras --run examples/psse/wecc240.raw -o wecc240.glm
 ```
 
-The CYME databases are read as `module powerflow` objects, so they need `arras-powerflow` and the `converters` of arras-energy/converters#17. Each folder's `README.md` records the source, copy date, contents, and license of its files. The taxonomy feeders load with `arras-powerflow` installed once arras-energy/converters#15 is merged; [`examples/taxonomy/README.md`](examples/taxonomy/README.md#status) lists the gridlabd GLM constructs they need.
+The CYME databases are read as `module powerflow` objects, so they need `arras-powerflow` and a `converters` that includes `converters.arras.cyme` (arras-energy/converters#17). Each folder's `README.md` records the source, copy date, contents, and license of its files. The taxonomy feeders load with `arras-powerflow` installed once arras-energy/converters#15 is merged; [`examples/taxonomy/README.md`](examples/taxonomy/README.md#status) lists the gridlabd GLM constructs they need.
 
 ## Testing
 

@@ -22,8 +22,9 @@ distribution, which `arras` installs the first time a model loads
 `module pypower` (see the main [README](../README.md)).
 
 The CYME databases are read as `module powerflow` objects, which need the
-`arras-powerflow` distribution (installed the same way), and the
-`converters` of arras-energy/converters#17.
+`arras-powerflow` distribution (installed the same way), and a
+`converters` that includes `converters.arras.cyme`
+(arras-energy/converters#17, merged 2026-12-05).
 
 ```bash
 arras --run examples/pypower/case14.py          # solve a case
@@ -44,8 +45,8 @@ Every file in `pypower/`, `powerworld/`, `pslf/`, and `psse/` is read by
 `src/arras/_test/test_examples.py` repeats the check when `arras-pypower`
 is installed).
 
-The CYME databases load and solve with `arras-powerflow` installed once
-arras-energy/converters#17 is merged; see [`cyme/README.md`](cyme/README.md#status).
+The CYME databases load and solve with `arras-powerflow` installed (reader
+`converters.arras.cyme`, arras-energy/converters#17); see [`cyme/README.md`](cyme/README.md#status).
 
 The taxonomy feeders are copied unchanged. They load with `arras-powerflow`
 installed once arras-energy/converters#15 is merged; see
