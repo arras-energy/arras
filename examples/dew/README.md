@@ -21,10 +21,7 @@ their class and DEW name (`overhead_line_650632`, `load_671`, ...).
 | File | Content | `module powerflow` objects |
 | ---- | ------- | -------------------------: |
 | `ieee13.dew` | IEEE 13-node test feeder (4.16 kV): substation at node 650, regulator with taps 10, 8, 11, 11 overhead and underground lines, a 500 kVA transformer, a switch, 2 capacitors, wye and delta constant power loads, and the distributed load as Kersting's exact lumped load (node 670) | 60 |
-
-`ieee13.xlsx` is the equipment database of `ieee13.dew` (12 sheets:
-`PTXFRM`, `PTLINECOND`, `PTCABCOND`, `PTLINESPC`, `PTCAP`, `PTSWT`,
-`PTSUB`, ...); it is not a model.
+| `ieee13.xlsx` | Equipment database of `ieee13.dew` (DEW tables as Excel sheets: `PTXFRM`, `PTLINECOND`, `PTCABCOND`, `PTLINESPC`, `PTCAP`, `PTSWT`, `PTSUB`, ...); not a model by itself | — |
 
 ## Use
 

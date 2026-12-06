@@ -51,8 +51,10 @@ Fast tests of the example models in `examples/`:
 - with `arras-powerflow` installed and a `converters` that reads CYME
   databases (arras-energy/converters#17), each CYME example is read as
   `module powerflow` objects, with the object count its `README.md`
-  lists, and each DEW example likewise with a `converters` that reads
-  DEW models (arras-energy/converters#21); the taxonomy feeders are not read here (they need
+  lists, and so is the SynerGEE model database when the `converters`
+  has the `synergee` format (arras-energy/converters#19; the warehouse
+  row has no count), and the DEW model when it has the `dew` format
+  (arras-energy/converters#21; the database row has no count); the taxonomy feeders are not read here (they need
   `arras-powerflow`; `examples/taxonomy/README.md`).
 
 Run it alone with:
