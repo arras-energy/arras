@@ -1,4 +1,4 @@
-# arras-energy/arras — package design (draft 28)
+# arras-energy/arras — package design (draft 29)
 
 Status: decisions recorded from the code as merged through #16, 2026-11-23;
 modules and solver dispatch (`arras.module`, #22) added 2026-11-23;
@@ -38,7 +38,8 @@ CYME network database examples in `examples/cyme/`, read by `converters.arras.cy
 SynerGEE model database examples in `examples/synergee/`, read by `converters.arras.synergee` (arras-energy/converters#19, #142), 2026-12-05 (draft 25);
 an EDD DEW/ISM model example in `examples/dew/`, read by `converters.arras.dew` (arras-energy/converters#21, #143), 2026-12-05 (draft 26);
 `arras --remote [MASK]`: page connections from other machines, limited to client address masks (decision 16.30, 16.1 edited, #146), 2026-12-09 (draft 27);
-the Docker image of the page server and `arras --docker` (decision 16.31, #148), 2026-12-09 (draft 28)
+the Docker image of the page server and `arras --docker` (decision 16.31, #148), 2026-12-09 (draft 28);
+the Amazon EC2 machine image (AMI) of the page server, built from `main` (decision 16.32, #150), 2026-12-09 (draft 29)
 
 ## Purpose
 
@@ -465,6 +466,7 @@ model tool (`ppmodel`) replaced by the module editors of 16.6.
 | 16.29 | `arras PROJECT` opens project `PROJECT` as `arras -P PROJECT` does, including a project at an `http` or `https` URL, which is downloaded (16.27). A positional argument that is not a URL and is an existing file or a `.glm` or `.json` file name is taken for a model file and refused as `arras FILE` is (16.1). `PROJECT` and `-P` with different values fail with exit code 1. `-P` is kept. (2026-12-04, #134, at the maintainer's request) |
 | 16.30 | `arras --remote [MASK]` lets browsers on other machines open the page: the server listens on every interface (`--host` defaults to `0.0.0.0`) and accepts a request only when its client address (the TCP peer, `request.remote_addr`; an IPv4-mapped IPv6 address taken as IPv4) is a loopback address or in one of the networks of `MASK`, else answers status 403. `MASK` is a comma-separated list of IPv4 or IPv6 addresses, CIDR networks, or IPv4 networks with a netmask, host bits ignored (`parse_mask()`, `client_allowed()` in `arras.editor.server`); it defaults to `any`, every address. The session token (16.23) is still required. The server prints a second URL, with the machine's host name and the token, and the accepted networks. A non-loopback `--host` without `--remote` accepts any address, as before; `--remote` with a loopback `--host` fails with exit code 1; `--remote` is ignored when a running server is reused. The mask applies to the page server only: module editor servers listen on the same interface and require their own token (16.8) but accept any address. Remote access uses plain HTTP; the documentation says to use it on trusted networks only. (2026-12-09, #146, at the maintainer's request) |
 | 16.31 | The page server runs in a Docker container made from the image `ghcr.io/arras-energy/arras`. The repository's `Dockerfile` builds it from `python:3.12-slim` with `git`, this build's `arras`, and the module distributions of the build argument `ARRAS_MODULES` (default `pypower`; other modules are installed when a model loads them, 6.17); it runs as a non-root user whose home folder and `site-packages` are writable by every user, with the projects folder `/home/arras/arras-projects` (a volume), and starts `arras --host 0.0.0.0 --remote --no-browser` (16.30), since only the ports that `docker run -p` publishes reach it and every request needs the token (16.23). The workflow `.github/workflows/docker.yaml` builds and smoke tests the image on pull requests (the server answers `GET /api/meta` with the token and 403 without it), and pushes it for `linux/amd64` and `linux/arm64` on pushes to `main` (tag `latest`) and release tags (the version). `arras --docker [PROJECT]` runs the server in a container instead of in the local Python (`arras.editor.container`): it pulls the image (`--image IMAGE` or `ARRAS_IMAGE` choose it, `--no-pull` skips the pull), mounts the host projects folder (`--root`), runs the container as the host user (Linux and macOS) with `--rm --init`, publishes the page port and the 20 ports after it on `127.0.0.1` (every interface with `--remote`) with the same numbers inside, passes a token made on the host in the environment variable `ARRAS_TOKEN` (not on a command line), waits until the server answers, prints the URL, and opens the browser unless `--no-browser`; Ctrl-C stops the container. `serve()` takes its token from `ARRAS_TOKEN` when set (at least 16 characters), and module editor servers take their ports from `ARRAS_EDITOR_PORTS` (`FIRST-LAST`, `arras.editor.servers.editor_ports()`) when set, so that the container can publish them. `--docker` with `--host` or a `--remote` mask (Docker's port forwarding can replace the client address with the gateway's), and `--image` or `--no-pull` without `--docker`, fail with exit code 1. (2026-12-09, #148, at the maintainer's request) |
+| 16.32 | An Amazon EC2 machine image (AMI) runs the page server image (16.31) as the systemd service `arras.service`. `ec2/arras.pkr.hcl` (Packer, `amazon-ebs`) builds it in one region (default `us-west-2`) from the newest Canonical Ubuntu 24.04 LTS x86_64 image, with a 16 GB gp3 volume and IMDSv2 required: `ec2/setup.sh` installs Docker (`docker.io`), pulls the image and pins it by digest in `/etc/arras/image`, so instances start the same image without the registry; makes `/var/lib/arras/projects` (owned by the image's user, uid 1000); and leaves no session token, SSH host keys, or cloud-init logs in the AMI. `ec2/arras-start.sh` (`/usr/local/sbin/arras-start`) makes the session token at first boot (`/etc/arras/token.env`, root only, passed with `docker run --env-file`), writes the page URL with the instance's public host name (IMDSv2) and the token to `/etc/arras/url` (root only), and runs the container with `--rm --init --pull never`, ports 8070 to 8090 published on every interface (the instance's security group decides who reaches them) and the projects folder mounted. The workflow `.github/workflows/ec2.yaml` checks the template and scripts on pull requests that change them (`packer fmt`, `packer validate`, `shellcheck`); after a successful `Docker` run on `main` it builds the AMI from that run's image `sha-<commit>`, and on `workflow_dispatch` from a given tag (default `latest`). It uses GitHub OIDC for AWS: repository variables `AWS_ROLE_ARN` (the build job is skipped when unset), `AWS_REGION`, `EC2_AMI_USERS` (accounts that may launch the AMI), and `EC2_KEEP_AMIS` (default 3: older AMIs tagged `Application=arras` and their snapshots are removed). AMIs are tagged `Application`, `Commit`, `Image`, `Built`. Not provided: instances, security groups, DNS, TLS (plain HTTP as in 16.30), arm64 AMIs. (2026-12-09, #150, at the maintainer's request) |
 
 ## Module layout
 
@@ -527,8 +529,14 @@ examples/          example models, each folder with a README.md (source, copy da
 
 Dockerfile         image of the page server, ghcr.io/arras-energy/arras (16.31)
 .dockerignore      files left out of the image's build context
+ec2/               EC2 machine image of the page server (16.32)
+  arras.pkr.hcl    Packer template (amazon-ebs, Ubuntu 24.04)
+  setup.sh         provisions Docker, the pinned image, and arras.service
+  arras-start.sh   first-boot token and URL; runs the container
+  arras.service    systemd unit
 .github/workflows/
   docker.yaml      builds and smoke tests the image; pushes it from main and release tags (16.31)
+  ec2.yaml         checks ec2/ on pull requests; builds the EC2 AMI after each Docker push from main (16.32)
 ```
 
 Dependencies between modules (`runner` imports `model` when a `Runner`
@@ -657,6 +665,7 @@ Each module is checked against these gridlabd files (`master` 076e78a):
 | `arras-residential` | the `residential` module (group 15), [arras-energy/arras-residential](https://github.com/arras-energy/arras-residential); installed on demand (6.17); no `arras` test loads it; imports `arras._core` (1.16) and `arras._values` (1.18) |
 | `git` and `pip` | needed only to install a module's distribution on demand (6.17, 6.20) |
 | Docker | needed only for `arras --docker` (16.31); the image `ghcr.io/arras-energy/arras` is built from `Dockerfile` by `.github/workflows/docker.yaml` |
+| Packer and AWS | needed only to build the EC2 AMI (16.32): `.github/workflows/ec2.yaml` installs Packer and assumes the IAM role of `AWS_ROLE_ARN` by GitHub OIDC; the AMI pulls the image from `ghcr.io`, so the package must be public |
 | network | needed only for URLs (1.20): models, includes, modules, data files, and projects named by URL, and module installs |
 | module editors | `arras-pypower` provides the `pypower` editor (Arras PyPower, 16.11, arras-energy/arras-pypower#2), which uses the page protocol (16.16) from the arras-pypower PR that follows #120; `arras-climate` has an editor in arras-energy/arras-climate#1 that does not use it yet |
 
