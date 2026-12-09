@@ -2,6 +2,7 @@
 [![Coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Farras-energy.github.io%2Farras%2Fcoverage%2Fbadge.json)](https://arras-energy.github.io/arras/coverage/)
 [![Documentation](https://github.com/arras-energy/arras/actions/workflows/deploy-pages.yml/badge.svg)](https://github.com/arras-energy/arras/actions/workflows/deploy-pages.yml)
 [![Docker](https://github.com/arras-energy/arras/actions/workflows/docker.yaml/badge.svg)](https://github.com/arras-energy/arras/actions/workflows/docker.yaml)
+[![EC2 image](https://github.com/arras-energy/arras/actions/workflows/ec2.yaml/badge.svg)](https://github.com/arras-energy/arras/actions/workflows/ec2.yaml)
 
 # Welcome
 
@@ -28,6 +29,8 @@ docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:8070-8090:8070-8090 \
 ```
 
 The container prints the page URL with its session token (set `ARRAS_TOKEN`, at least 16 characters, to choose the token; `ARRAS_EDITOR_PORTS=FIRST-LAST` sets the module editor ports).
+
+The `EC2 image` workflow builds an Amazon EC2 machine image (AMI) from each image that the `Docker` workflow pushes from `main` (or from a chosen tag, run by hand), with the Packer template in `ec2/`. An instance launched from it runs the page server as the service `arras.service` on ports 8070 to 8090; the page URL with its session token, made at first boot, is in `/etc/arras/url` (`sudo cat /etc/arras/url`), and projects are in `/var/lib/arras/projects`. The page is plain HTTP: allow port 8070 to 8090 in the instance's security group only from trusted addresses. The workflow needs the repository variable `AWS_ROLE_ARN` (an IAM role that GitHub OIDC may assume) and optionally `AWS_REGION` (default `us-west-2`), `EC2_AMI_USERS`, and `EC2_KEEP_AMIS` (default 3).
 
 ```bash
 arras                        # the Arras Energy page, at http://localhost:8070/

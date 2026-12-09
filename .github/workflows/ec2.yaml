@@ -1,0 +1,151 @@
+name: EC2 image
+
+# Build the Amazon EC2 machine image (AMI) of the Arras Energy page server
+# (ec2/arras.pkr.hcl, decision 16.32): on pull requests, check the template and
+# scripts only; after the Docker workflow pushes an image from main, build the AMI
+# from that image; on workflow_dispatch, from the image tag given.
+#
+# AWS access is by GitHub OIDC: the repository variable AWS_ROLE_ARN names the IAM
+# role to assume (the build job is skipped when it is not set), AWS_REGION the
+# region (default us-west-2), EC2_KEEP_AMIS how many arras AMIs to keep (default 3),
+# and EC2_AMI_USERS a comma-separated list of AWS account IDs that may launch them.
+on:
+  workflow_run:
+    workflows: [ Docker ]
+    types: [ completed ]
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+    paths:
+      - "ec2/**"
+      - ".github/workflows/ec2.yaml"
+  workflow_dispatch:
+    inputs:
+      image:
+        description: "Docker image tag of ghcr.io/arras-energy/arras"
+        default: latest
+        required: true
+
+concurrency:
+  group: ec2-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PACKER_VERSION: "1.11.2"
+  IMAGE: ghcr.io/arras-energy/arras
+
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Packer
+      uses: hashicorp/setup-packer@v3
+      with:
+        version: ${{ env.PACKER_VERSION }}
+
+    - name: Check the template
+      run: |
+        packer init ec2
+        packer fmt -check -diff ec2
+        packer validate -var commit=${{ github.sha }} ec2
+
+    - name: Check the scripts
+      run: shellcheck ec2/*.sh
+
+  build:
+    # the build needs AWS: skipped until an owner sets the repository variable AWS_ROLE_ARN
+    if: >-
+      vars.AWS_ROLE_ARN != '' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event != 'pull_request'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write   # GitHub OIDC token for the AWS role
+
+    steps:
+    - name: Image to build from
+      id: image
+      env:
+        HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        TAG: ${{ inputs.image }}
+      run: |
+        if [ -n "$HEAD_SHA" ]; then
+          # the Docker workflow tags each image from main sha-<short commit> (docker/metadata-action type=sha)
+          commit=$HEAD_SHA
+          tag=sha-${HEAD_SHA::7}
+        else
+          commit=$GITHUB_SHA
+          tag=$TAG
+        fi
+        echo "commit=$commit" >> "$GITHUB_OUTPUT"
+        echo "image=$IMAGE:$tag" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ steps.image.outputs.commit }}
+
+    - name: AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+        aws-region: ${{ vars.AWS_REGION || 'us-west-2' }}
+
+    - name: Set up Packer
+      uses: hashicorp/setup-packer@v3
+      with:
+        version: ${{ env.PACKER_VERSION }}
+
+    - name: Build the AMI
+      env:
+        AMI_USERS: ${{ vars.EC2_AMI_USERS }}
+      run: |
+        users=$(python3 -c "import json, os; print(json.dumps([u.strip() for u in os.environ['AMI_USERS'].split(',') if u.strip()]))")
+        packer init ec2
+        packer build -color=false \
+          -var "region=$AWS_REGION" \
+          -var "image=${{ steps.image.outputs.image }}" \
+          -var "commit=${{ steps.image.outputs.commit }}" \
+          -var "ami_users=$users" \
+          ec2
+
+    - name: Summary
+      id: ami
+      run: |
+        ami=$(python3 -c "import json; print(json.load(open('manifest.json'))['builds'][-1]['artifact_id'].split(':')[1])")
+        echo "ami=$ami" >> "$GITHUB_OUTPUT"
+        {
+          echo "## EC2 image"
+          echo
+          echo "| AMI | Region | Image | Commit |"
+          echo "|---|---|---|---|"
+          echo "| \`$ami\` | $AWS_REGION | \`${{ steps.image.outputs.image }}\` | ${{ steps.image.outputs.commit }} |"
+        } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Remove older AMIs
+      env:
+        KEEP: ${{ vars.EC2_KEEP_AMIS || '3' }}
+      run: |
+        aws ec2 describe-images --owners self \
+          --filters Name=tag:Application,Values=arras \
+          --query 'sort_by(Images, &CreationDate)[].ImageId' --output text \
+          | tr '\t' '\n' | head -n -"$KEEP" | while read -r ami; do
+            [ -n "$ami" ] || continue
+            snapshots=$(aws ec2 describe-images --image-ids "$ami" \
+              --query 'Images[0].BlockDeviceMappings[].Ebs.SnapshotId' --output text)
+            echo "deregistering $ami ($snapshots)"
+            aws ec2 deregister-image --image-id "$ami"
+            for snapshot in $snapshots; do
+              aws ec2 delete-snapshot --snapshot-id "$snapshot"
+            done
+          done
