@@ -1,6 +1,7 @@
 [![Validation](https://github.com/arras-energy/arras/actions/workflows/validate.yaml/badge.svg)](https://github.com/arras-energy/arras/actions/workflows/validate.yaml)
 [![Coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Farras-energy.github.io%2Farras%2Fcoverage%2Fbadge.json)](https://arras-energy.github.io/arras/coverage/)
 [![Documentation](https://github.com/arras-energy/arras/actions/workflows/deploy-pages.yml/badge.svg)](https://github.com/arras-energy/arras/actions/workflows/deploy-pages.yml)
+[![Docker](https://github.com/arras-energy/arras/actions/workflows/docker.yaml/badge.svg)](https://github.com/arras-energy/arras/actions/workflows/docker.yaml)
 
 # Welcome
 
