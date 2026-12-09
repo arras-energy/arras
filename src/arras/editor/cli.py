@@ -12,6 +12,8 @@ Examples
     arras https://github.com/OWNER/REPO/tree/main/ieee13
     arras -P ieee13
     arras --root ~/studies -p 8070 --no-browser
+    arras --remote
+    arras --remote 192.168.1.0/24,10.0.0.5
 
 `arras` opens the page unless `--run` is given (`arras.main`); `--edit` is
 accepted and ignored.
@@ -32,11 +34,21 @@ name (and not a URL) is taken for a model file and refused, as above.
 projects folder (of the running server, if there is one) and opens it
 (`arras.editor.project.Workspace.download()`, decision 16.27); when a
 project downloaded from the same URL is already there, it opens that one.
+
+`--remote [MASK]` lets browsers on other machines open the page (decision
+16.30): the server listens on every interface (`--host` defaults to
+`0.0.0.0`) and accepts clients whose address is in `MASK`
+(`arras.editor.server.parse_mask()`; default: any address), and loopback
+clients always. It prints a second URL, with the machine's host name, for
+remote browsers. A non-loopback `--host` without `--remote` accepts any
+address, as `--remote` alone does; `--remote` with a loopback `--host` is
+refused. `--remote` is ignored when a running server is reused.
 """
 
 import os
 import sys
 import json
+import socket
 import secrets
 import argparse
 import logging
@@ -58,8 +70,22 @@ DEFAULT_ROOT = os.environ.get("ARRAS_PROJECTS", "~/arras-projects")
 DEFAULT_PORT = 8070
 """Default port of the Arras Energy page server"""
 
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+"""`--host` values that accept local connections only"""
+
+ALL_INTERFACES = ("0.0.0.0", "::", "")
+"""`--host` values that listen on every interface"""
+
 def _local_url(host:str, port:int) -> str:
-    return f"http://{'localhost' if host in ('127.0.0.1', '0.0.0.0') else host}:{port}/"
+    return f"http://{'localhost' if host in ('127.0.0.1', '::1') + ALL_INTERFACES else host}:{port}/"
+
+def remote_url(host:str, port:int) -> str:
+    """Base URL of the page for browsers on other machines: `host`, or the
+    machine's host name when the server listens on every interface"""
+    name = socket.gethostname() if host in ALL_INTERFACES else host
+    if ":" in name and not name.startswith("["):
+        name = f"[{name}]" # IPv6 address
+    return f"http://{name}:{port}/"
 
 def token_file(port:int) -> str:
     """File where the Arras Energy server on `port` keeps its session token
@@ -143,8 +169,8 @@ def download_project(url:str, root:str, base:str, meta:dict|None) -> str:
     print(f"arras: project {name} in {meta['root']} is from {url}")
     return name
 
-def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|None=None, # pylint: disable=too-many-locals,too-many-statements
-        browser:bool=True) -> int:
+def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|None=None, # pylint: disable=too-many-locals,too-many-statements,too-many-arguments,too-many-positional-arguments,too-many-branches
+        browser:bool=True, remote:str|None=None) -> int:
     """Open the Arras Energy page on the server at `host`:`port`, starting
     the server if none is running there
 
@@ -155,6 +181,9 @@ def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|Non
     - `project`: project to open (must exist), or the URL of a project to
       download and open (`download_project()`)
     - `browser`: open the page in a web browser
+    - `remote`: client address mask of `--remote`
+      (`arras.editor.server.parse_mask()`; `"any"` or `""`: every address),
+      or `None` without `--remote`; ignored when a running server is reused
 
     Returns
     -------
@@ -163,9 +192,17 @@ def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|Non
     Exceptions
     ----------
     - `ValueError`, `ProjectError`: unknown `project`
+    - `ValueError`: `remote` is not a valid mask, or `remote` is given with
+      a loopback `host`
     - `OSError`: the port is in use by something other than an Arras Energy server
     """
     # pylint: disable=import-outside-toplevel
+    from arras.editor.server import parse_mask
+    local = host in LOOPBACK_HOSTS
+    if remote is not None and local:
+        raise ValueError(f"--remote accepts connections from other machines, which --host {host} does not; "
+            "omit --host or give a non-loopback interface")
+    allow_from = parse_mask(remote) # None: any address (16.30)
     base = _local_url(host, port)
     meta = running_server(host, port)
     if project and arras.urls.is_url(project):
@@ -180,6 +217,8 @@ def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|Non
                     pass
             except OSError as err:
                 raise ValueError(f"project '{project}' not found in {meta['root']}") from err
+        if remote is not None:
+            print("arras: --remote is ignored, since the server is already running")
         print(f"arras: using the Arras Energy server already running at {base}")
         print(f"    Projects... {meta['root']}")
         print(f"    URL........ {url}")
@@ -194,11 +233,11 @@ def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|Non
     if project:
         Workspace(root).get(project) # raises ProjectError if missing
     server = None
-    local = host in ("127.0.0.1", "localhost", "::1")
     servers = EditorServers("127.0.0.1" if local else host)
     token = secrets.token_urlsafe(16)
     url = f"{base}?token={token}{page}"
-    app = create_app(root, allow_remote=not local, shutdown=lambda: server.shutdown(), servers=servers, token=token)
+    app = create_app(root, allow_remote=not local, shutdown=lambda: server.shutdown(), servers=servers, token=token,
+        allow_from=allow_from)
     server = make_server(host, port, app, threaded=True)
     tokens = _write_token(port, token, app.config["WORKSPACE"].root)
     print("")
@@ -206,6 +245,11 @@ def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|Non
     print("")
     print(f"    Projects... {app.config['WORKSPACE'].root}")
     print(f"    URL........ {url}")
+    if not local:
+        print(f"    Remote..... {remote_url(host, port)}?token={token}{page}")
+        print(f"    Clients.... {'any address' if allow_from is None else ', '.join(str(x) for x in allow_from)}"
+            " (and this machine)")
+        print("    Remote access uses plain HTTP: use it on trusted networks only")
     print("")
     print("    Ctrl-C to stop server")
     if browser:
@@ -310,7 +354,11 @@ def main(argv:list[str]|None=None) -> int:
         help=f"projects folder (default {DEFAULT_ROOT}; set ARRAS_PROJECTS to change)")
     parser.add_argument("-p", "--port", type=int,
         help=f"server port (default {DEFAULT_PORT})")
-    parser.add_argument("--host", default="127.0.0.1", help="interface to listen on (default 127.0.0.1)")
+    parser.add_argument("--host",
+        help="interface to listen on (default 127.0.0.1, or 0.0.0.0 with --remote)")
+    parser.add_argument("--remote", nargs="?", const="any", metavar="MASK",
+        help="accept connections from other machines whose address is in MASK: comma-separated "
+            "addresses or networks such as 192.168.1.0/24 (default: any address)")
     parser.add_argument("--no-browser", action="store_true", help="do not open a browser")
     parser.add_argument("--debug", action="store_true", help="debug messages and tracebacks")
     args = parser.parse_args(argv)
@@ -327,7 +375,8 @@ def main(argv:list[str]|None=None) -> int:
             if project and project != args.name: # 16.29
                 raise ValueError(f"arras opens one project, not {args.name} and {project}")
             project = args.name
-        return serve(args.root, args.host, args.port or DEFAULT_PORT, project, not args.no_browser)
+        host = args.host or ("0.0.0.0" if args.remote is not None else "127.0.0.1")
+        return serve(args.root, host, args.port or DEFAULT_PORT, project, not args.no_browser, args.remote)
     except Exception as err: # pylint: disable=broad-exception-caught
         if args.debug:
             raise

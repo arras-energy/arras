@@ -6,7 +6,8 @@ Syntax
 ------
 
     arras [--edit] [PROJECT|-P|--project PROJECT] [-r|--root ROOT]
-          [-p|--port PORT] [--host HOST] [--no-browser] [--debug]
+          [-p|--port PORT] [--host HOST] [--remote [MASK]] [--no-browser]
+          [--debug]
 
 `arras` without `--run` (decision 2.1; `--edit` is optional) opens the
 Arras Energy page in a browser: a local server
@@ -34,8 +35,24 @@ Options
 
   - `-p|--port PORT`: server port (default 8070)
 
-  - `--host HOST`: interface to listen on (default `127.0.0.1`); any other
-    value allows remote access, which has no authentication
+  - `--host HOST`: interface to listen on (default `127.0.0.1`, or
+    `0.0.0.0`, every interface, with `--remote`); a non-loopback value
+    without `--remote` accepts connections from any address, as `--remote`
+    alone does
+
+  - `--remote [MASK]`: accept connections from browsers on other machines
+    whose IP address is in `MASK` (decision 16.30), and from this machine
+    always; `MASK` is a comma-separated list of IPv4 or IPv6 addresses
+    (`10.0.0.5`), CIDR networks (`192.168.1.0/24`, `fd00::/8`), or IPv4
+    networks with a netmask (`10.0.0.0/255.0.0.0`), and defaults to `any`
+    (every address). Requests from other addresses get status 403. The
+    session token is still required, and the server prints a second URL,
+    with the machine's host name, for remote browsers. Refused with a
+    loopback `--host`; ignored when a running server is reused. Remote
+    access uses plain HTTP, so the token is visible on the network: use it
+    on trusted networks only. The mask applies to the page server; module
+    editor servers listen on the same interface, require their own token,
+    and accept any address (`arras.editor.server`)
 
   - `--no-browser`: do not open a browser
 

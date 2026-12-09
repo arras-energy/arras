@@ -257,7 +257,7 @@ def test_cli_project_argument(monkeypatch, tmp_path, capsys):
     in its place, or a different `-P`, is refused (16.1, 16.29)"""
     calls = []
     monkeypatch.setattr(arras.editor.cli, "serve",
-        lambda root, host, port, project, browser: calls.append((project, browser)) or 0)
+        lambda root, host, port, project, browser, remote=None: calls.append((project, browser)) or 0)
     root = str(tmp_path / "root")
     assert arras.editor.cli.main(["ieee13", "-r", root, "--no-browser"]) == 0
     assert arras.editor.cli.main(["-P", "ieee13", "-r", root]) == 0
@@ -371,6 +371,39 @@ object node { name "n3"; }
     model = Model(path)
     assert list(model.objects) == ["n3"] and "fakemod" not in model.modules
     assert arras.editor.remove_module(path, "fakemod", confirm=True)["removed"] is False
+
+def test_cli_remote(monkeypatch, tmp_path, capsys):
+    """`--remote [MASK]` sets the default `--host` to every interface and passes the
+    mask; a loopback `--host` or an invalid mask is refused (16.30)"""
+    calls = []
+    real = arras.editor.cli.serve
+    monkeypatch.setattr(arras.editor.cli, "serve",
+        lambda root, host, port, project, browser, remote=None: calls.append((host, remote)) or 0)
+    root = str(tmp_path / "root")
+    assert arras.editor.cli.main(["-r", root]) == 0
+    assert arras.editor.cli.main(["-r", root, "--remote"]) == 0
+    assert arras.editor.cli.main(["-r", root, "--remote", "192.168.1.0/24,10.0.0.5"]) == 0
+    assert arras.editor.cli.main(["-r", root, "--host", "10.1.2.3", "--remote", "10.0.0.0/8"]) == 0
+    assert arras.editor.cli.main(["-r", root, "--host", "10.1.2.3"]) == 0
+    assert calls == [("127.0.0.1", None), ("0.0.0.0", "any"), ("0.0.0.0", "192.168.1.0/24,10.0.0.5"),
+        ("10.1.2.3", "10.0.0.0/8"), ("10.1.2.3", None)]
+    monkeypatch.setattr(arras.editor.cli, "serve", real)
+    port = str(arras.editor.servers.free_port())
+    assert arras.editor.cli.main(["-r", root, "-p", port, "--no-browser", "--host", "127.0.0.1", "--remote"]) == 1
+    assert "--remote accepts connections from other machines" in capsys.readouterr().err
+    assert arras.editor.cli.main(["-r", root, "-p", port, "--no-browser", "--remote", "10.0.0.300"]) == 1
+    assert "invalid client address mask '10.0.0.300'" in capsys.readouterr().err
+
+def test_remote_url(monkeypatch):
+    """`remote_url()` names the machine when the server listens on every interface (16.30)"""
+    monkeypatch.setattr(arras.editor.cli.socket, "gethostname", lambda: "myhost")
+    assert arras.editor.cli.remote_url("0.0.0.0", 8070) == "http://myhost:8070/"
+    assert arras.editor.cli.remote_url("::", 8070) == "http://myhost:8070/"
+    assert arras.editor.cli.remote_url("10.1.2.3", 8070) == "http://10.1.2.3:8070/"
+    assert arras.editor.cli.remote_url("fd00::1", 8070) == "http://[fd00::1]:8070/"
+    assert EditorServers("0.0.0.0").probe_host() == "127.0.0.1"
+    assert EditorServers("::").probe_host() == "::1"
+    assert EditorServers("10.1.2.3").probe_host() == "10.1.2.3"
 
 def test_running_server_none():
     assert arras.editor.cli.running_server("127.0.0.1", arras.editor.servers.free_port()) is None

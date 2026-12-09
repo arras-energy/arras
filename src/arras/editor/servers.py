@@ -78,6 +78,11 @@ class EditorServers:
         self._lock = threading.Lock()
         self._procs = {} # (path, module) -> {proc, port, token, editor, log}
 
+    def probe_host(self) -> str:
+        """Address to connect to an editor server on: `host`, or the
+        loopback address when the servers listen on every interface"""
+        return {"0.0.0.0": "127.0.0.1", "::": "::1", "": "127.0.0.1"}.get(self.host, self.host)
+
     def _alive(self, key:tuple[str, str]) -> bool:
         item = self._procs.get(key)
         if item and item["proc"].poll() is None:
@@ -125,7 +130,7 @@ class EditorServers:
                 if proc.poll() is not None:
                     raise EditorError(f"{editor.title or editor.module} exited: {self._last(log, proc.returncode)}")
                 try:
-                    with socket.create_connection((self.host, port), timeout=0.5):
+                    with socket.create_connection((self.probe_host(), port), timeout=0.5):
                         break
                 except OSError:
                     time.sleep(0.1)

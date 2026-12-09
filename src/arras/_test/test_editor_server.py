@@ -6,7 +6,8 @@ import sys
 import pytest
 
 from arras.editor import Editor
-from arras.editor.server import create_app
+import arras.editor.server
+from arras.editor.server import create_app, parse_mask, client_allowed
 from arras.editor.servers import EditorServers, python_command
 from arras.model import Model
 
@@ -226,7 +227,7 @@ def test_exit_beacon(app, client):
 def test_session_token(tmp_path):
     """With a token, requests need it: the page URL's ?token= sets the cookie and is
     redirected without it; then the cookie is enough (16.23)"""
-    from arras.editor.server import create_app, token_cookie # pylint: disable=import-outside-toplevel
+    from arras.editor.server import token_cookie # pylint: disable=import-outside-toplevel
     app = create_app(str(tmp_path / "root"), token="secret", servers=EditorServers())
     client = app.test_client()
     assert client.get("/api/meta").status_code == 403
@@ -382,3 +383,59 @@ def test_editor_open_embed(app, client, post):
     assert data["embed_url"].endswith("&embed=http%3A%2F%2Flocalhost%3A8070")
     assert post("/api/editor/stop", {"project": "s1"})[1] == {"stopped": True}
     assert post("/api/editor/stop", {"project": "s1"})[1] == {"stopped": False}
+
+def test_doctest_server():
+    import doctest # pylint: disable=import-outside-toplevel
+    result = doctest.testmod(arras.editor.server)
+    assert result.failed == 0 and result.attempted > 0
+
+def test_parse_mask():
+    """`parse_mask()` reads addresses, CIDR networks, and netmasks; `any` is every address (16.30)"""
+    assert parse_mask(None) is None and parse_mask("") is None and parse_mask(" ANY ") is None
+    assert [str(x) for x in parse_mask("192.168.1.20/24, 10.0.0.5,fd00::/8,10.0.0.0/255.0.0.0")] \
+        == ["192.168.1.0/24", "10.0.0.5/32", "fd00::/8", "10.0.0.0/8"]
+    for bad in ("10.0.0.300", "host.example.com", "10.0.0.0/33", ","):
+        with pytest.raises(ValueError, match="invalid client address mask"):
+            parse_mask(bad)
+
+def test_client_allowed():
+    """`client_allowed()` accepts loopback clients and addresses in the mask (16.30)"""
+    nets = parse_mask("192.168.1.0/24,fd00::/8")
+    assert client_allowed("10.9.9.9", None) # any address
+    assert client_allowed("192.168.1.200", nets) and not client_allowed("192.168.2.1", nets)
+    assert client_allowed("fd00::5", nets) and not client_allowed("fe80::1", nets)
+    assert client_allowed("::ffff:192.168.1.3", nets) and not client_allowed("::ffff:10.0.0.1", nets)
+    assert client_allowed("127.0.0.1", nets) and client_allowed("::1", nets)
+    assert client_allowed("fd00::5%eth0", nets) # scope id dropped
+    assert not client_allowed(None, nets) and not client_allowed("garbage", nets)
+
+@pytest.mark.parametrize("mask,address,status", [
+    (None, "203.0.113.9", 200),
+    ("192.168.1.0/24", "192.168.1.9", 200),
+    ("192.168.1.0/24", "203.0.113.9", 403),
+    ("192.168.1.0/24", "127.0.0.1", 200),
+    ("2001:db8::/32", "2001:db8::7", 200),
+    ("2001:db8::/32", "2001:db9::7", 403),
+    ])
+def test_remote_mask(tmp_path, mask, address, status):
+    """With remote access on, the page server answers only clients in the mask
+    and loopback clients, and still needs the session token (16.23, 16.30)"""
+    servers = EditorServers()
+    app = create_app(str(tmp_path / "root"), allow_remote=True, servers=servers, token="tok",
+        allow_from=parse_mask(mask))
+    client = app.test_client()
+    env = {"REMOTE_ADDR": address}
+    res = client.get("/api/meta?token=tok", base_url="http://server.example:8070", environ_base=env)
+    assert res.status_code == status
+    if status == 403:
+        assert f"connections from {address} are not allowed" in res.get_json()["error"]
+    else:
+        assert res.get_json()["application"] == "arras"
+        assert client.get("/api/meta", base_url="http://server.example:8070", environ_base=env).status_code == 403
+    servers.stop_all()
+
+def test_remote_disabled_ignores_mask(tmp_path):
+    """Without remote access, a non-loopback `Host` is refused whatever the mask"""
+    app = create_app(str(tmp_path / "root"), allow_remote=False, servers=EditorServers(), allow_from=None)
+    res = app.test_client().get("/api/meta", base_url="http://server.example:8070")
+    assert res.status_code == 403 and "remote access is disabled" in res.get_json()["error"]
