@@ -14,6 +14,7 @@ Examples
     arras --root ~/studies -p 8070 --no-browser
     arras --remote
     arras --remote 192.168.1.0/24,10.0.0.5
+    arras --docker
 
 `arras` opens the page unless `--run` is given (`arras.main`); `--edit` is
 accepted and ignored.
@@ -43,6 +44,17 @@ clients always. It prints a second URL, with the machine's host name, for
 remote browsers. A non-loopback `--host` without `--remote` accepts any
 address, as `--remote` alone does; `--remote` with a loopback `--host` is
 refused. `--remote` is ignored when a running server is reused.
+
+`--docker` runs the server in a Docker container made from the latest
+Arras Energy image instead of in this Python, and opens the page in a
+browser when the server answers (`arras.editor.container`, decision
+16.31); `--image IMAGE` and `--no-pull` choose the image. `--host` and a
+`--remote` mask are refused with `--docker`.
+
+The environment variable `ARRAS_TOKEN` gives the session token of a
+server that `serve()` starts (at least 16 characters; default: a new
+random token); `arras --docker` uses it to give the container's server a
+token made on the host.
 """
 
 import os
@@ -75,6 +87,24 @@ LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 ALL_INTERFACES = ("0.0.0.0", "::", "")
 """`--host` values that listen on every interface"""
+
+TOKEN = "ARRAS_TOKEN"
+"""Environment variable that gives the session token of a server that
+`serve()` starts (`session_token()`, decision 16.31)"""
+
+def session_token() -> str:
+    """Session token of a new server: `ARRAS_TOKEN`, or a new random token
+
+    Exceptions
+    ----------
+    - `ValueError`: `ARRAS_TOKEN` is set but shorter than 16 characters
+    """
+    token = os.environ.get(TOKEN, "")
+    if not token:
+        return secrets.token_urlsafe(16)
+    if len(token) < 16:
+        raise ValueError(f"{TOKEN} must be at least 16 characters long")
+    return token
 
 def _local_url(host:str, port:int) -> str:
     return f"http://{'localhost' if host in ('127.0.0.1', '::1') + ALL_INTERFACES else host}:{port}/"
@@ -234,7 +264,7 @@ def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|Non
         Workspace(root).get(project) # raises ProjectError if missing
     server = None
     servers = EditorServers("127.0.0.1" if local else host)
-    token = secrets.token_urlsafe(16)
+    token = session_token()
     url = f"{base}?token={token}{page}"
     app = create_app(root, allow_remote=not local, shutdown=lambda: server.shutdown(), servers=servers, token=token,
         allow_from=allow_from)
@@ -359,6 +389,11 @@ def main(argv:list[str]|None=None) -> int:
     parser.add_argument("--remote", nargs="?", const="any", metavar="MASK",
         help="accept connections from other machines whose address is in MASK: comma-separated "
             "addresses or networks such as 192.168.1.0/24 (default: any address)")
+    parser.add_argument("--docker", action="store_true",
+        help="run the server in a Docker container made from the latest Arras Energy image")
+    parser.add_argument("--image", help="image to run with --docker (default: ARRAS_IMAGE, else "
+        "ghcr.io/arras-energy/arras:latest)")
+    parser.add_argument("--no-pull", action="store_true", help="with --docker, do not pull the image first")
     parser.add_argument("--no-browser", action="store_true", help="do not open a browser")
     parser.add_argument("--debug", action="store_true", help="debug messages and tracebacks")
     args = parser.parse_args(argv)
@@ -375,6 +410,15 @@ def main(argv:list[str]|None=None) -> int:
             if project and project != args.name: # 16.29
                 raise ValueError(f"arras opens one project, not {args.name} and {project}")
             project = args.name
+        if args.docker: # 16.31
+            from arras.editor import container # pylint: disable=import-outside-toplevel
+            if args.host:
+                raise ValueError("--docker does not accept --host: the ports are published on 127.0.0.1, "
+                    "or on every interface with --remote")
+            return container.run(args.root, args.port or DEFAULT_PORT, project, not args.no_browser, args.remote,
+                args.image, not args.no_pull, args.debug)
+        if args.image or args.no_pull:
+            raise ValueError("--image and --no-pull need --docker")
         host = args.host or ("0.0.0.0" if args.remote is not None else "127.0.0.1")
         return serve(args.root, host, args.port or DEFAULT_PORT, project, not args.no_browser, args.remote)
     except Exception as err: # pylint: disable=broad-exception-caught

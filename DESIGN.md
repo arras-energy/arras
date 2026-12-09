@@ -1,4 +1,4 @@
-# arras-energy/arras — package design (draft 27)
+# arras-energy/arras — package design (draft 28)
 
 Status: decisions recorded from the code as merged through #16, 2026-11-23;
 modules and solver dispatch (`arras.module`, #22) added 2026-11-23;
@@ -37,7 +37,8 @@ example models in `examples/` (PYPOWER, PowerWorld, PSLF, PSS/E, and the taxonom
 CYME network database examples in `examples/cyme/`, read by `converters.arras.cyme` (arras-energy/converters#17, #140), 2026-12-05 (draft 24);
 SynerGEE model database examples in `examples/synergee/`, read by `converters.arras.synergee` (arras-energy/converters#19, #142), 2026-12-05 (draft 25);
 an EDD DEW/ISM model example in `examples/dew/`, read by `converters.arras.dew` (arras-energy/converters#21, #143), 2026-12-05 (draft 26);
-`arras --remote [MASK]`: page connections from other machines, limited to client address masks (decision 16.30, 16.1 edited, #146), 2026-12-09 (draft 27)
+`arras --remote [MASK]`: page connections from other machines, limited to client address masks (decision 16.30, 16.1 edited, #146), 2026-12-09 (draft 27);
+the Docker image of the page server and `arras --docker` (decision 16.31, #148), 2026-12-09 (draft 28)
 
 ## Purpose
 
@@ -463,6 +464,7 @@ model tool (`ppmodel`) replaced by the module editors of 16.6.
 | 16.28 | `Project.import_url(folder, url, name, overwrite)` downloads a file into a project folder (default name: the URL's file name); the files section's *Import URL…* calls it (`POST /api/projects/<name>/import`). The module manager's *Install module* dialog takes an optional URL (`POST /api/projects/<name>/modules/add` with `url`, and `POST /api/modules/install`), passed to `Model.module_installer(name, url)` (6.20) and kept in the record's `module_urls`, so that importing the project's modules (16.24) installs from it too; removing the module removes its URL. A `.py` URL is refused there, since it is loaded by the model (`module NAME @ "URL";`), not installed. `/api/meta` gives `urls` (`arras.urls.enabled()`), and the page disables its URL controls when URL access is off. (2026-12-03, #125) |
 | 16.29 | `arras PROJECT` opens project `PROJECT` as `arras -P PROJECT` does, including a project at an `http` or `https` URL, which is downloaded (16.27). A positional argument that is not a URL and is an existing file or a `.glm` or `.json` file name is taken for a model file and refused as `arras FILE` is (16.1). `PROJECT` and `-P` with different values fail with exit code 1. `-P` is kept. (2026-12-04, #134, at the maintainer's request) |
 | 16.30 | `arras --remote [MASK]` lets browsers on other machines open the page: the server listens on every interface (`--host` defaults to `0.0.0.0`) and accepts a request only when its client address (the TCP peer, `request.remote_addr`; an IPv4-mapped IPv6 address taken as IPv4) is a loopback address or in one of the networks of `MASK`, else answers status 403. `MASK` is a comma-separated list of IPv4 or IPv6 addresses, CIDR networks, or IPv4 networks with a netmask, host bits ignored (`parse_mask()`, `client_allowed()` in `arras.editor.server`); it defaults to `any`, every address. The session token (16.23) is still required. The server prints a second URL, with the machine's host name and the token, and the accepted networks. A non-loopback `--host` without `--remote` accepts any address, as before; `--remote` with a loopback `--host` fails with exit code 1; `--remote` is ignored when a running server is reused. The mask applies to the page server only: module editor servers listen on the same interface and require their own token (16.8) but accept any address. Remote access uses plain HTTP; the documentation says to use it on trusted networks only. (2026-12-09, #146, at the maintainer's request) |
+| 16.31 | The page server runs in a Docker container made from the image `ghcr.io/arras-energy/arras`. The repository's `Dockerfile` builds it from `python:3.12-slim` with `git`, this build's `arras`, and the module distributions of the build argument `ARRAS_MODULES` (default `pypower`; other modules are installed when a model loads them, 6.17); it runs as a non-root user whose home folder and `site-packages` are writable by every user, with the projects folder `/home/arras/arras-projects` (a volume), and starts `arras --host 0.0.0.0 --remote --no-browser` (16.30), since only the ports that `docker run -p` publishes reach it and every request needs the token (16.23). The workflow `.github/workflows/docker.yaml` builds and smoke tests the image on pull requests (the server answers `GET /api/meta` with the token and 403 without it), and pushes it for `linux/amd64` and `linux/arm64` on pushes to `main` (tag `latest`) and release tags (the version). `arras --docker [PROJECT]` runs the server in a container instead of in the local Python (`arras.editor.container`): it pulls the image (`--image IMAGE` or `ARRAS_IMAGE` choose it, `--no-pull` skips the pull), mounts the host projects folder (`--root`), runs the container as the host user (Linux and macOS) with `--rm --init`, publishes the page port and the 20 ports after it on `127.0.0.1` (every interface with `--remote`) with the same numbers inside, passes a token made on the host in the environment variable `ARRAS_TOKEN` (not on a command line), waits until the server answers, prints the URL, and opens the browser unless `--no-browser`; Ctrl-C stops the container. `serve()` takes its token from `ARRAS_TOKEN` when set (at least 16 characters), and module editor servers take their ports from `ARRAS_EDITOR_PORTS` (`FIRST-LAST`, `arras.editor.servers.editor_ports()`) when set, so that the container can publish them. `--docker` with `--host` or a `--remote` mask (Docker's port forwarding can replace the client address with the gateway's), and `--image` or `--no-pull` without `--docker`, fail with exit code 1. (2026-12-09, #148, at the maintainer's request) |
 
 ## Module layout
 
@@ -486,9 +488,10 @@ src/arras/
   _values.py       get_double(), set_complex(), text_to_double(), fmt(), fdiv(), ...: property value helpers shared by module packages (1.18)
   editor/          the model editor (group 16)
     __init__.py    package docs (arras --edit, the page protocol); Editor, EditorError, PROTOCOL, editors(), get_editor(), model_modules(), editors_for(), save_model(), module_info(), set_globals(), remove_module()
-    cli.py         main(argv), serve(root, host, port, project, browser), without_editor(modules, available): arras --edit
+    cli.py         main(argv), serve(root, host, port, project, browser), without_editor(modules, available), session_token(): arras --edit
+    container.py   run(root, port, ...), docker_command(...), wait_for_server(port, token), ContainerError, IMAGE: arras --docker (16.31)
     project.py     Workspace(root), Project(path), ProjectError, FOLDERS, RECORD_FIELDS: project folders (16.2, 16.15); Workspace.download(), Project.import_url() (16.27, 16.28)
-    servers.py     TOOLS, EditorServers(host): editor processes (16.8)
+    servers.py     TOOLS, EditorServers(host), editor_ports(), free_port(host, ports): editor processes (16.8, 16.31)
     server.py      create_app(root, allow_remote, shutdown, servers): page server and API
     _stub.py       placeholder pages of the planned tools (16.5)
     _check.py      python -m arras.editor._check FILE: the text editor's check (16.10)
@@ -521,6 +524,11 @@ examples/          example models, each folder with a README.md (source, copy da
   synergee/        SynerGEE model database and warehouse (.mdb, module powerflow)
   dew/             EDD DEW/ISM models (.dew, with their .xlsx equipment databases, module powerflow)
   taxonomy/        PNNL taxonomy feeders (.glm, module powerflow)
+
+Dockerfile         image of the page server, ghcr.io/arras-energy/arras (16.31)
+.dockerignore      files left out of the image's build context
+.github/workflows/
+  docker.yaml      builds and smoke tests the image; pushes it from main and release tags (16.31)
 ```
 
 Dependencies between modules (`runner` imports `model` when a `Runner`
@@ -648,6 +656,7 @@ Each module is checked against these gridlabd files (`master` 076e78a):
 | `arras-commercial` | the `commercial` module (group 14), [arras-energy/arras-commercial](https://github.com/arras-energy/arras-commercial); installed on demand (6.17); no `arras` test loads it; imports `arras._core` (1.16), `arras._values` (1.18), and `powerflow._common.isa()` (`arras-powerflow`) |
 | `arras-residential` | the `residential` module (group 15), [arras-energy/arras-residential](https://github.com/arras-energy/arras-residential); installed on demand (6.17); no `arras` test loads it; imports `arras._core` (1.16) and `arras._values` (1.18) |
 | `git` and `pip` | needed only to install a module's distribution on demand (6.17, 6.20) |
+| Docker | needed only for `arras --docker` (16.31); the image `ghcr.io/arras-energy/arras` is built from `Dockerfile` by `.github/workflows/docker.yaml` |
 | network | needed only for URLs (1.20): models, includes, modules, data files, and projects named by URL, and module installs |
 | module editors | `arras-pypower` provides the `pypower` editor (Arras PyPower, 16.11, arras-energy/arras-pypower#2), which uses the page protocol (16.16) from the arras-pypower PR that follows #120; `arras-climate` has an editor in arras-energy/arras-climate#1 that does not use it yet |
 

@@ -7,7 +7,7 @@ Syntax
 
     arras [--edit] [PROJECT|-P|--project PROJECT] [-r|--root ROOT]
           [-p|--port PORT] [--host HOST] [--remote [MASK]] [--no-browser]
-          [--debug]
+          [--docker [--image IMAGE] [--no-pull]] [--debug]
 
 `arras` without `--run` (decision 2.1; `--edit` is optional) opens the
 Arras Energy page in a browser: a local server
@@ -53,6 +53,25 @@ Options
     on trusted networks only. The mask applies to the page server; module
     editor servers listen on the same interface, require their own token,
     and accept any address (`arras.editor.server`)
+
+  - `--docker`: run the page server in a Docker container made from the
+    latest Arras Energy image (`ghcr.io/arras-energy/arras:latest`, built
+    from `main`), then open the page in a browser when the server answers
+    (decision 16.31, `arras.editor.container`). Only Docker is needed on
+    this machine. The projects folder (`--root`) is mounted in the
+    container, which runs as this user on Linux and macOS; the page port
+    and the 20 ports after it (for module editor servers) are published on
+    `127.0.0.1`, or on every interface with `--remote`; the session token
+    is made here and passed to the container in its environment. Ctrl-C
+    stops the server and removes the container. A `--remote` mask and
+    `--host` are refused with `--docker`
+
+  - `--image IMAGE`: image to run with `--docker` (default: the
+    `ARRAS_IMAGE` environment variable, else
+    `ghcr.io/arras-energy/arras:latest`)
+
+  - `--no-pull`: with `--docker`, run the image already on this machine
+    instead of pulling the latest one first
 
   - `--no-browser`: do not open a browser
 
@@ -314,6 +333,14 @@ What is not promised
 
   - `arras --edit` no longer opens a model file on its own (`arras --edit
     FILE` was removed, 16.1): models are edited in a project.
+
+  - `arras --docker` (16.31) runs the image that the registry holds, which
+    may be older or newer than the installed `arras`; the module
+    distributions the image does not hold (all but `arras-pypower` by
+    default) are installed in the container when a model loads them, which
+    needs the network, and are lost when the container stops. The folder
+    chooser of the page shows the container's folders, of which only the
+    projects folder is on this machine.
 
 Differences from gridlabd
 -------------------------
