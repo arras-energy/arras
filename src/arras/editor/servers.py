@@ -5,7 +5,9 @@
 module editor holds one model per server process, so the page starts one
 editor process per open model file and module (`EditorServers`), with the
 command `arras.editor.Editor.command()` returns, on a free loopback port and
-with a new token. The other tools are Flask blueprints mounted in the page
+with a new token. The environment variable `ARRAS_EDITOR_PORTS` (`FIRST-LAST`)
+limits the ports to a range (`editor_ports()`), so that a container can
+publish them (`arras --docker`, decision 16.31). The other tools are Flask blueprints mounted in the page
 server at `/<tool>/`.
 
 Examples
@@ -59,11 +61,69 @@ TOOLS = [
 (`available` or `planned`), `kind` (`process`: a separate server per file;
 `blueprint`: mounted at `/<name>/`), `title`, `summary`"""
 
-def free_port(host:str="127.0.0.1") -> int:
-    """Return a TCP port that is free on `host` now"""
-    with socket.socket() as sock:
-        sock.bind((host, 0))
-        return sock.getsockname()[1]
+EDITOR_PORTS = "ARRAS_EDITOR_PORTS"
+"""Environment variable that limits module editor servers to the ports
+`FIRST-LAST` (`editor_ports()`, decision 16.31)"""
+
+def editor_ports(text:str|None=None) -> range|None:
+    """Ports that module editor servers may use
+
+    Arguments
+    ---------
+    - `text`: `FIRST-LAST` or a single port (default: the environment
+      variable `ARRAS_EDITOR_PORTS`)
+
+    Returns
+    -------
+    - `range|None`: the ports from `FIRST` to `LAST`, both included, or
+      `None` (any free port) when `text` and the variable are empty
+
+    Exceptions
+    ----------
+    - `ValueError`: `text` is not a port or a range of ports from 1 to 65535
+
+    Examples
+    --------
+
+        >>> editor_ports("8071-8090")
+        range(8071, 8091)
+        >>> editor_ports("9000")
+        range(9000, 9001)
+        >>> editor_ports("") is None
+        True
+    """
+    if text is None:
+        text = os.environ.get(EDITOR_PORTS, "")
+    text = text.strip()
+    if not text:
+        return None
+    first, _, last = text.partition("-")
+    try:
+        first, last = int(first), int(last or first)
+    except ValueError:
+        first, last = 0, -1
+    if not 1 <= first <= last <= 65535:
+        raise ValueError(f"{EDITOR_PORTS}='{text}' is not a port or a range FIRST-LAST of ports from 1 to 65535")
+    return range(first, last + 1)
+
+def free_port(host:str="127.0.0.1", ports:range|None=None) -> int:
+    """Return a TCP port that is free on `host` now: any port, or the first
+    free one of `ports`
+
+    Exceptions
+    ----------
+    - `OSError`: no port of `ports` is free
+    """
+    for port in ports if ports is not None else (0,):
+        with socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET) as sock:
+            try:
+                sock.bind((host, port))
+            except OSError:
+                if ports is None:
+                    raise
+                continue
+            return sock.getsockname()[1]
+    raise OSError(f"no free port in {ports.start}-{ports.stop-1} ({EDITOR_PORTS})")
 
 class EditorServers:
     """Module editor processes, one per open model file and module"""
@@ -111,7 +171,10 @@ class EditorServers:
             if self._alive(key):
                 item = self._procs[key]
                 return {"port": item["port"], "token": item["token"]}
-            port = free_port(self.host)
+            try:
+                port = free_port(self.host, editor_ports())
+            except (OSError, ValueError) as err:
+                raise EditorError(f"{editor.title or editor.module} cannot start: {err}") from err
             token = secrets.token_urlsafe(16)
             try:
                 cmd = [str(x) for x in editor.command(path, self.host, port, token)]

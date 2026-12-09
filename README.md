@@ -18,11 +18,22 @@ Arras Energy includes a basic user interface that support the `arras` modules. R
 
 The page server accepts connections from the local machine only, unless `--remote` is given: `arras --remote` listens on every interface and accepts browsers at any address, and `arras --remote MASK` accepts only those whose address is in `MASK` (comma-separated addresses or networks, such as `192.168.1.0/24,10.0.0.5`). The server prints a URL with the machine's host name and the session token for remote browsers. Remote access uses plain HTTP, so use it on trusted networks only.
 
+`arras --docker` runs the page server in a Docker container made from the latest Arras Energy image, `ghcr.io/arras-energy/arras:latest`, and opens the page in a browser when the server answers; only Docker is needed on the machine. It pulls the image (`--no-pull` skips that; `--image IMAGE` or `ARRAS_IMAGE` choose another image), mounts the projects folder (`--root`) in the container, publishes the page port (`--port`, default 8070) and the 20 ports after it, used by module editor servers, on `127.0.0.1` (every interface with `--remote`), and passes the session token to the container. Ctrl-C stops the server and removes the container. The image is built from the repository's `Dockerfile` by the `Docker` workflow on every push to `main` (tag `latest`) and release tag; it holds `arras` and `arras-pypower`, and installs other module distributions when a model loads them. To build and run it without `arras`:
+
+```bash
+docker build -t arras .
+docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:8070-8090:8070-8090 \
+    -v ~/arras-projects:/home/arras/arras-projects arras
+```
+
+The container prints the page URL with its session token (set `ARRAS_TOKEN`, at least 16 characters, to choose the token; `ARRAS_EDITOR_PORTS=FIRST-LAST` sets the module editor ports).
+
 ```bash
 arras                        # the Arras Energy page, at http://localhost:8070/
 arras ieee13                 # open project ieee13 (same as arras -P ieee13)
 arras --remote               # let browsers on other machines open the page
 arras --remote 192.168.1.0/24  # ... only from addresses in 192.168.1.0/24
+arras --docker               # the page server in a Docker container (latest image)
 arras --run ieee13           # run the active model of project ieee13
 arras --run model.glm        # run a model file
 ```

@@ -37,6 +37,30 @@ written to `~/.arras`. The URL tests (`test_urls.py`,
 local HTTP server on `127.0.0.1` with `NO_PROXY` set for it, so they use no
 network either.
 
+test_editor_container.py
+------------------------
+
+Fast tests of `arras --docker` (`arras.editor.container`, decision 16.31),
+with no Docker and no network (`docker` and the server are stand-ins):
+
+- the `docker run` command: token passed by name only, editor port range,
+  projects folder mount, ports on `127.0.0.1` (every interface with
+  `--remote`), host user, server options;
+- the errors of `run()` and of `arras --docker` (a `--remote` mask,
+  `--host`, ports out of range, no `docker`, a busy port, a failed pull,
+  `--image` or `--no-pull` without `--docker`);
+- `run()` passes the token in the environment, prints the URL, and opens
+  the browser once the server answers;
+- `ARRAS_TOKEN` (`session_token()`) and `ARRAS_EDITOR_PORTS`
+  (`editor_ports()`, `free_port()`, `EditorServers.open()`), and the
+  doctests of `arras.editor.container` and `arras.editor.servers`.
+
+The image itself is built and smoke tested by `.github/workflows/docker.yaml`.
+
+Run it alone with:
+
+	pytest src/arras/_test/test_editor_container.py
+
 test_examples.py
 ----------------
 
