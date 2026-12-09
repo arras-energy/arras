@@ -16,9 +16,13 @@ See https://docs.gridlabd.us/ for documentation of the HiPAS GridLAB-D simulator
 
 Arras Energy includes a basic user interface that support the `arras` modules. Running `arras` (with no `--run`; `--edit` is optional) opens the Arras Energy model editor in a browser. Its page manages projects, folders that collect the models, data, runs, and outputs of one study (in `~/arras-projects` unless `--root` or `ARRAS_PROJECTS` says otherwise; the page's projects folder dropdown changes it), and edits the active model of a project in the editors of its modules: a project that uses `module pypower;` edits it in Arras PyPower, the editor of the `arras-pypower` distribution, whose tabs (*Network*, *Case*, *Multistep*) and solver dropdowns (*Run PF*, *Run OPF*) appear in the page. The page follows [`UIDESIGN.md`](UIDESIGN.md): a top bar with the project name, the projects folder, *Undo*/*Redo*, the active module, and its solvers; a *Project* tab with *New*, *Open*, *Save*, *Save as*, the files, and the module manager; the module's tabs; and *Results*, *Issues*, *Agent*, and *Settings*. Models whose modules provide no editor open in a text editor that checks them with `arras.model`.
 
+The page server accepts connections from the local machine only, unless `--remote` is given: `arras --remote` listens on every interface and accepts browsers at any address, and `arras --remote MASK` accepts only those whose address is in `MASK` (comma-separated addresses or networks, such as `192.168.1.0/24,10.0.0.5`). The server prints a URL with the machine's host name and the session token for remote browsers. Remote access uses plain HTTP, so use it on trusted networks only.
+
 ```bash
 arras                        # the Arras Energy page, at http://localhost:8070/
 arras ieee13                 # open project ieee13 (same as arras -P ieee13)
+arras --remote               # let browsers on other machines open the page
+arras --remote 192.168.1.0/24  # ... only from addresses in 192.168.1.0/24
 arras --run ieee13           # run the active model of project ieee13
 arras --run model.glm        # run a model file
 ```

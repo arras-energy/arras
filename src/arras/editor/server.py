@@ -121,9 +121,30 @@ Security
 Requests whose `Host` is not a loopback name are refused unless
 `allow_remote=True`, and `POST` requests need the `X-Arras` header, which a
 cross-origin page cannot send without a CORS preflight (never granted).
-There is no authentication. File names are confined to the standard
-project folders (`Project.resolve`). Module editor servers listen on
-loopback ports and require their token.
+Every request must carry the session token (`token`, decision 16.23).
+With `allow_remote=True`, `allow_from` (`parse_mask()`) limits the client
+addresses accepted (decision 16.30): a request from an address outside
+every network of the list gets status 403; loopback clients are always
+accepted, and `None` accepts every address. File names are confined to
+the standard project folders (`Project.resolve`). Module editor servers
+listen on the page server's interface (loopback unless remote access is
+on) and require their token.
+
+Caveats
+-------
+
+  - The page and module editors use plain HTTP: the session token is
+    visible to anyone who can read the network traffic, so remote access
+    is meant for trusted networks.
+
+  - `allow_from` applies to the page server only. Module editor servers
+    are separate processes that the page starts (`arras.editor.servers`);
+    with remote access on, they listen on the same interface, require
+    their own token, and accept any client address.
+
+  - The client address is the TCP peer address (`request.remote_addr`); a
+    reverse proxy in front of the server makes every client appear as the
+    proxy's address.
 """
 
 import os
@@ -134,6 +155,7 @@ import atexit
 import logging
 import hashlib
 import secrets
+import ipaddress
 import threading
 import subprocess
 import urllib.parse
@@ -170,6 +192,89 @@ MAX_UPLOAD = 512 * 1024 * 1024
 """Largest accepted upload request, in bytes"""
 
 _LOOPBACK = {"localhost", "127.0.0.1", "[::1]", "::1"}
+
+ANY_ADDRESS = "any"
+"""Mask of `parse_mask()` that accepts every client address (the default of `arras --remote`)"""
+
+def parse_mask(text:str|None) -> list[ipaddress.IPv4Network|ipaddress.IPv6Network]|None:
+    """Parse the client address mask of `arras --remote MASK` (decision 16.30)
+
+    Arguments
+    ---------
+    - `text`: comma-separated items, each an IPv4 or IPv6 address
+      (`192.168.1.20`), a CIDR network (`192.168.1.0/24`, `fd00::/8`), or an
+      IPv4 network with a netmask (`10.0.0.0/255.0.0.0`); host bits are
+      ignored (`192.168.1.20/24` is `192.168.1.0/24`). `None`, an empty
+      string, or `any` (`ANY_ADDRESS`) accept every address
+
+    Returns
+    -------
+    - `list|None`: the networks, or `None` for every address
+
+    Exceptions
+    ----------
+    - `ValueError`: an item is not an address or a network
+
+    Examples
+    --------
+
+        >>> parse_mask("192.168.1.0/24, 10.0.0.5")
+        [IPv4Network('192.168.1.0/24'), IPv4Network('10.0.0.5/32')]
+        >>> parse_mask("10.0.0.0/255.0.0.0")
+        [IPv4Network('10.0.0.0/8')]
+        >>> parse_mask("any") is None
+        True
+    """
+    if text is None or text.strip().lower() in ("", ANY_ADDRESS):
+        return None
+    result = []
+    for item in text.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        try:
+            result.append(ipaddress.ip_network(item, strict=False))
+        except ValueError as err:
+            raise ValueError(f"invalid client address mask '{item}': give an address, "
+                "a network such as 192.168.1.0/24, or 'any'") from err
+    if not result:
+        raise ValueError(f"invalid client address mask '{text}': give an address, "
+            "a network such as 192.168.1.0/24, or 'any'")
+    return result
+
+def client_allowed(address:str|None, networks:list|None) -> bool:
+    """Whether a client at `address` may connect (decision 16.30)
+
+    Arguments
+    ---------
+    - `address`: client IP address (`request.remote_addr`); an IPv4-mapped
+      IPv6 address (`::ffff:192.168.1.20`) is taken as its IPv4 address
+    - `networks`: `parse_mask()` result (`None`: every address)
+
+    Returns
+    -------
+    - `bool`: `True` when `networks` is `None`, the address is a loopback
+      address, or it is in one of `networks`; `False` for an address that
+      cannot be read
+
+    Examples
+    --------
+
+        >>> nets = parse_mask("192.168.1.0/24")
+        >>> client_allowed("192.168.1.7", nets), client_allowed("10.1.1.1", nets)
+        (True, False)
+        >>> client_allowed("::ffff:192.168.1.7", nets), client_allowed("127.0.0.1", nets)
+        (True, True)
+    """
+    if networks is None:
+        return True
+    try:
+        client = ipaddress.ip_address((address or "").split("%")[0])
+    except ValueError:
+        return False
+    if isinstance(client, ipaddress.IPv6Address) and client.ipv4_mapped is not None:
+        client = client.ipv4_mapped
+    return client.is_loopback or any(client.version == x.version and client in x for x in networks)
 
 def _shutdown():
     if signal.getsignal(signal.SIGINT) is signal.SIG_IGN:
@@ -248,8 +353,8 @@ def token_cookie(token:str) -> str:
     across ports, so each server has its own cookie)"""
     return "arras_" + hashlib.sha256(token.encode()).hexdigest()[:12]
 
-def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorServers|None=None,
-        token:str|None=None) -> Flask:
+def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorServers|None=None, # pylint: disable=too-many-arguments,too-many-positional-arguments
+        token:str|None=None, allow_from:list|None=None) -> Flask:
     """Create the page application
 
     Arguments
@@ -262,6 +367,9 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
     - `token`: session token every request must carry (the `token` query
       parameter of the page URL, then the session cookie it sets), or `None`
       for none (tests)
+    - `allow_from`: client networks accepted when `allow_remote` is `True`
+      (`parse_mask()`; `None`: every address); loopback clients are always
+      accepted
 
     Returns
     -------
@@ -300,11 +408,14 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
         return app.config["WORKSPACE"]
 
     @app.before_request
-    def _guard():
+    def _guard(): # pylint: disable=too-many-return-statements,too-many-branches
         host = request.host or ""
         host = host.split("]")[0]+"]" if host.startswith("[") else host.rsplit(":", 1)[0]
         if not allow_remote and host not in _LOOPBACK:
             return jsonify(error="remote access is disabled"), 403
+        if allow_remote and not client_allowed(request.remote_addr, allow_from):
+            _logger.warning("refused a request from %s (not in the client address mask)", request.remote_addr)
+            return jsonify(error=f"connections from {request.remote_addr} are not allowed"), 403
         if token is not None:
             given = request.args.get("token")
             if given is not None and secrets.compare_digest(given.encode(), token.encode()):
