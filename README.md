@@ -13,7 +13,7 @@ See https://arras-energy.github.io/arras for the command line interface and supp
 
 See https://docs.gridlabd.us/ for documentation of the HiPAS GridLAB-D simulator develop by SLAC for the California Energy Commission.
 
-See https://gridlab-d.readthedocs.io/en/docs/ for the original GridLAB-D developed by PNNL for the US Department of Energy.
+See https://gridlab-d.readthedocs.io/en/docs/ for documentation of the original GridLAB-D developed by PNNL for the US Department of Energy.
 ## Model editor
 
 Arras Energy includes a basic user interface that supports the `arras` modules. Running `arras` (with no `--run`; `--edit` is optional) opens the Arras Energy model editor in a browser. Its page manages projects, folders that collect the models, data, runs, and outputs of one study (in `~/arras-projects` unless `--root` or `ARRAS_PROJECTS` says otherwise; the page's projects folder dropdown changes it), and edits the active model of a project in the editors of its modules: a project that uses `module pypower;` edits it in Arras PyPower, the editor of the `arras-pypower` distribution, whose tabs (*Network*, *Case*, *Multistep*) and solver dropdowns (*Run PF*, *Run OPF*) appear in the page. The page follows [`UIDESIGN.md`](UIDESIGN.md): a top bar with the project name, the projects folder, *Undo*/*Redo*, the active module, and its solvers; a *Project* tab with *New*, *Open*, *Save*, *Save as*, the files, and the module manager; the module's tabs; and *Results*, *Issues*, *Agent*, and *Settings*. Models whose modules provide no editor open in a text editor that checks them with `arras.model`.
