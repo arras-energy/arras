@@ -1,0 +1,15 @@
+# Arras Energy page server in Docker (ec2/arras-start.sh, 16.32)
+[Unit]
+Description=Arras Energy page server
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/sbin/arras-start
+ExecStop=/usr/bin/docker stop arras
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
