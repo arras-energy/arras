@@ -95,9 +95,13 @@ The page follows `UIDESIGN.md` (decisions 16.14 to 16.22):
     editor exports, then *Results*, *Issues*, *Agent*, and *Settings*.
 
   - The *Project* tab holds *New*, *Download…* (a project from a URL:
-    an archive, a GitHub repository or folder, or a model; 16.27), *Open*,
-    *Save* (every open module editor saves its model), and *Save as* (the
-    project is copied under a new name), the project description, its
+    an archive, a GitHub repository or folder, or a model; 16.27), *Open*
+    (another project of the projects folder, or *Archive…*, a project
+    extracted from an uploaded zip archive; 16.33),
+    *Save* (every open module editor saves its model), *Save as* (the
+    project is copied under a new name), and *Archive* (the browser
+    downloads a zip archive of the project; 16.33), the project
+    description, its
     files by folder with the active model (*Upload…* and *Import URL…*
     add files, 16.28), and the module manager (add and remove the
     project's modules; a module can be installed from a URL, 16.28).

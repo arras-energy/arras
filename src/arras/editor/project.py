@@ -33,6 +33,23 @@ Examples
     >>> copy = ws.copy("ieee13a", "ieee13b")
     >>> [p.name for p in ws.projects()], copy.record["name"]
     (['ieee13a', 'ieee13b'], 'ieee13b')
+    >>> import os
+    >>> archive = os.path.join(ws.root, "..", "ieee13b.zip")
+    >>> sorted(x for x in copy.archive(archive) if x.endswith(".txt"))
+    ['ieee13b/models/notes.txt']
+    >>> ws.unarchive(archive, "ieee13c").record["modules"]
+    ['pypower']
+
+Project archives
+----------------
+
+`Project.archive(file)` writes a zip archive of a project (decision
+16.33): one top folder named for the project, holding the record and every
+file of the project folder and its subfolders, without hidden files and
+folders or symbolic links. `Workspace.unarchive(archive, name)` creates a
+project from a zip archive by the rules of `download()` below (rules 2, 3,
+and 5); the name defaults to the archive's file name without `.zip`. The
+page's *Archive* button and *Open ▾ → Archive…* item use them.
 
 Projects and files from URLs
 ----------------------------
@@ -94,7 +111,7 @@ import zipfile
 import datetime
 import tempfile
 import importlib.metadata
-from typing import Iterable
+from typing import BinaryIO, Iterable
 
 import arras.urls
 
@@ -333,6 +350,33 @@ class Project:
         os.remove(path)
         self.update()
 
+    def archive(self,file:str|BinaryIO) -> list[str]:
+        """Write a zip archive of the project to `file` (a path or a binary
+        file object); returns the archive member names (16.33)
+
+        The archive has one top folder named for the project, holding the
+        record and every file of the project folder and its subfolders.
+        Hidden files and folders (names starting with `.`) and symbolic
+        links are left out. `Workspace.unarchive()` makes a project from it.
+        """
+        names = []
+        with zipfile.ZipFile(file,"w",zipfile.ZIP_DEFLATED) as zf:
+            for top,dirs,files in os.walk(self.path):
+                dirs[:] = sorted(x for x in dirs
+                    if not x.startswith(".") and not os.path.islink(os.path.join(top,x)))
+                rel = os.path.relpath(top,self.path)
+                prefix = self.name if rel == "." else "/".join([self.name,*rel.split(os.sep)])
+                zf.writestr(zipfile.ZipInfo(prefix+"/"),b"")
+                names.append(prefix+"/")
+                for name in sorted(files):
+                    path = os.path.join(top,name)
+                    if name.startswith(".") or os.path.islink(path) or not os.path.isfile(path):
+                        continue
+                    zf.write(path,f"{prefix}/{name}")
+                    names.append(f"{prefix}/{name}")
+        _logger.info("archived project %s (%d entries)",self.path,len(names))
+        return names
+
     def to_dict(self) -> dict:
         """Project summary for the API: `name`, `path`, the record fields,
         and `folders` (name -> list of `files()`)"""
@@ -514,21 +558,86 @@ class Workspace:
                 arras.urls.download(source,archive)
             except arras.urls.UrlError as err:
                 raise ProjectError(str(err)) from err
+            project = self._from_archive(archive,temp,path,name,url,folder,
+                description,given,{"source":url})
+        finally:
+            shutil.rmtree(temp,ignore_errors=True)
+        _logger.info("downloaded project %s from %s",project.path,url)
+        return project
+
+    def unarchive(self,archive:str|BinaryIO,name:str|None=None,description:str|None=None,
+            filename:str|None=None) -> Project:
+        """Create a project from a zip archive, such as one that
+        `Project.archive()` wrote (16.33)
+
+        The archive is extracted by the rules of `download()` (see the
+        module documentation, rules 2, 3 and 5): a folder holding
+        `arras-project.json` is copied whole and its record gets the new
+        name; otherwise the files are sorted into the project folders.
+
+        Arguments
+        ---------
+
+          - `archive`: path or binary file object of the zip archive
+          - `name`: project name (default: `filename` without its
+            extension, made into a valid name)
+          - `description`: description of the project (default: a copied
+            project keeps its own; a new one gets "Created from FILENAME")
+          - `filename`: name of the archive shown in messages (default:
+            the base name of `archive` when it is a path)
+
+        Exceptions
+        ----------
+
+          - `ProjectError`: the name is not valid, the project exists, or
+            the file is not a zip archive, is not safe, or is too large;
+            nothing is left in the projects folder
+        """
+        if filename is None:
+            filename = os.path.basename(archive) if isinstance(archive,str) else "archive.zip"
+        stem = os.path.splitext(os.path.basename(str(filename)))[0]
+        name = check_name(name or safe_name(stem),"project name")
+        path = os.path.join(self.root,name)
+        if os.path.exists(path):
+            raise ProjectError(f"'{name}' already exists in {self.root}")
+        given = description is not None
+        description = description if given else f"Created from {filename}"
+        temp = tempfile.mkdtemp(prefix=".unarchive-",dir=self.root) # hidden: not a project
+        try:
+            if not isinstance(archive,str):
+                with open(os.path.join(temp,"archive"),"wb") as out:
+                    shutil.copyfileobj(archive,out)
+                archive = os.path.join(temp,"archive")
+            if not zipfile.is_zipfile(archive):
+                raise ProjectError(f"'{filename}' is not a zip archive")
+            project = self._from_archive(archive,temp,path,name,filename,"",description,given,{})
+        finally:
+            shutil.rmtree(temp,ignore_errors=True)
+        _logger.info("created project %s from archive %s",project.path,filename)
+        return project
+
+    def _from_archive(self,archive:str,temp:str,path:str,name:str,label:str,folder:str, # pylint: disable=too-many-arguments,too-many-positional-arguments
+            description:str,given:bool,fields:dict) -> Project:
+        """Make project `name` at `path` from the archive file `archive`,
+        extracted in the scratch folder `temp` (rules 2, 3 and 5); `label`
+        names the archive in messages; `folder` is the archive folder that
+        holds the project ("" for its top); `fields` are set in the record"""
+        try:
             tree = os.path.join(temp,"tree")
-            _extract(archive,tree,url)
+            _extract(archive,tree,label)
             top = _top(tree)
             if folder:
                 top = os.path.join(top,*folder.split("/"))
                 if ".." in folder.split("/") or not os.path.isdir(top):
-                    raise ProjectError(f"the archive of '{url}' has no folder '{folder}'")
+                    raise ProjectError(f"the archive of '{label}' has no folder '{folder}'")
             if os.path.isfile(os.path.join(top,RECORD)):
-                project = self._copy_project(top,path,url,name)
+                project = self._copy_project(top,path,label,name)
                 if given or not project.record.get("description"):
                     project.update(description=description)
             else:
                 project = self.create(name,description)
                 _fill(project,top)
-            fields = {"source":url}
+            fields = dict(fields)
             model = project.active_model()
             if model is not None and not project.record.get("model"):
                 fields["model"] = model
@@ -536,9 +645,6 @@ class Workspace:
         except BaseException:
             shutil.rmtree(path,ignore_errors=True) # created here: it did not exist before
             raise
-        finally:
-            shutil.rmtree(temp,ignore_errors=True)
-        _logger.info("downloaded project %s from %s",project.path,url)
         return project
 
     @staticmethod

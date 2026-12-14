@@ -641,6 +641,41 @@ function saveProjectAs() {
   });
 }
 
+// Download a zip archive of the open project (decision 16.33); unsaved
+// module editors save first
+async function archiveProject() {
+  const p = S.project;
+  if (dirtyFrames().length && !(await saveAll())) return toast("Not archived: a module editor could not save its model", true);
+  const link = h("a", { href: projectApi("/archive"), download: `${p.name}.zip`, hidden: true });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  toast(`Downloading ${p.name}.zip`);
+}
+
+// Create a project from an uploaded zip archive and open it (decision 16.33)
+function openArchive() {
+  closeMenus();
+  const name = h("input", { name: "name", pattern: "[A-Za-z0-9][A-Za-z0-9_.\\-]{0,63}", autocomplete: "off" });
+  dialog("Open an archive", [
+    h("p", { class: "muted" }, "Extracts a zip archive of a project (such as one that Archive downloaded) into a new project in the projects folder, and opens it."),
+    h("label", {}, "Archive (.zip)", h("input", { name: "file", type: "file", accept: ".zip,application/zip", required: true,
+      onchange: (e) => { const f = e.target.files[0]; if (f && !name.value) name.placeholder = f.name.replace(/\.zip$/i, ""); } })),
+    h("label", {}, "Project name (optional: made from the file name)", name),
+  ], "Open", async (v) => {
+    const form = new FormData();
+    form.append("file", v.file, v.file.name);
+    if (v.name) form.append("name", v.name);
+    progress(`Extracting ${v.file.name}…`);
+    let data;
+    try { data = await api("/api/projects/upload", undefined, form); }
+    catch (err) { progress(`${v.file.name} not opened: ${err.message}`, { status: "error" }); throw err; }
+    progress(`Created project ${data.name} from ${v.file.name}`, { status: "done" });
+    await loadProjects();
+    await go(data.name);
+  });
+}
+
 function deleteProject() {
   const name = S.project.name;
   dialog(`Delete project ${name}?`, [
@@ -1022,9 +1057,13 @@ function projectActions() {
       h("div", { id: "open-menu", class: "dropdown left", role: "menu" },
         projects.length ? projects.map(x => h("a", { href: `#${enc(x.name)}`, class: "item", title: x.error || x.description || x.name, onclick: (e) => { e.preventDefault(); closeMenus(); go(x.name); } },
           x.name, h("span", { class: "desc" }, x.error ? "unreadable record" : (x.description || ""))))
-          : h("div", { class: "note" }, "No other project in this folder"))),
+          : h("div", { class: "note" }, "No other project in this folder"),
+        h("div", { class: "sep" }, "From a file"),
+        h("a", { href: "#", class: "item", title: "Upload a zip archive of a project, extract it into a new project, and open it", onclick: (e) => { e.preventDefault(); openArchive(); } },
+          "Archive…", h("span", { class: "desc" }, "open a project from a .zip file")))),
     h("button", { disabled: !p, onclick: () => guarded(saveAll), title: "Every open module editor saves its model (Ctrl+S)" }, "Save"),
     h("button", { disabled: !p, onclick: saveProjectAs, title: "Copy the project and its files to a new project" }, "Save as…"),
+    h("button", { disabled: !p, onclick: () => guarded(archiveProject), title: "Download a zip archive of the project and its files" }, "Archive"),
     h("span", { class: "spacer" }),
     p ? h("button", { class: "small danger", onclick: deleteProject }, "Delete project") : null);
 }
