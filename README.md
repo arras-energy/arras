@@ -6,17 +6,19 @@
 
 # Welcome
 
-[Arras Energy](https://www.arras.energy/) is a Python port of [HiPAS GridLAB-D](https://github.com/slacgismo/hipas-gridlabd) developed at SLAC National Accelerator Laboratory with funding from the California Energy Commission and supported by the Linux Foundation as an LF Energy project. [GridLAB-D](https://www.gridlabd.org/) was developed at Pacific Northwest National Laboratory with funding from the US Department of Energy.
+[Arras Energy](https://www.arras.energy/) is a Python port of the [HiPAS GridLAB-D](https://github.com/slacgismo/hipas-gridlabd) version that was developed at SLAC National Accelerator Laboratory with funding from the California Energy Commission and which is supported by the Linux Foundation as an LF Energy project. The original version of [GridLAB-D](https://www.gridlabd.org/) was developed at Pacific Northwest National Laboratory with funding from the US Department of Energy.
 
 ## Documentation
 
 See https://arras-energy.github.io/arras for the command line interface and supporting modules.
 
-See https://docs.gridlabd.us/ for documentation of the HiPAS GridLAB-D simulator.
+See https://docs.gridlabd.us/ for documentation of the HiPAS GridLAB-D simulator develop by SLAC for the California Energy Commission.
+
+See https://gridlab-d.readthedocs.io/en/docs/ for documentation of the original GridLAB-D developed by PNNL for the US Department of Energy.
 
 ## Model editor
 
-Arras Energy includes a basic user interface that support the `arras` modules. Running `arras` (with no `--run`; `--edit` is optional) opens the Arras Energy model editor in a browser. Its page manages projects, folders that collect the models, data, runs, and outputs of one study (in `~/arras-projects` unless `--root` or `ARRAS_PROJECTS` says otherwise; the page's projects folder dropdown changes it), and edits the active model of a project in the editors of its modules: a project that uses `module pypower;` edits it in Arras PyPower, the editor of the `arras-pypower` distribution, whose tabs (*Network*, *Case*, *Multistep*) and solver dropdowns (*Run PF*, *Run OPF*) appear in the page. The page follows [`UIDESIGN.md`](UIDESIGN.md): a top bar with the project name, the projects folder, *Undo*/*Redo*, the active module, and its solvers; a *Project* tab with *New*, *Open*, *Save*, *Save as*, the files, and the module manager; the module's tabs; and *Results*, *Issues*, *Agent*, and *Settings*. Models whose modules provide no editor open in a text editor that checks them with `arras.model`.
+Arras Energy includes a basic user interface that supports the `arras` modules. Running `arras` (with no `--run`; `--edit` is optional) opens the Arras Energy model editor in a browser. Its page manages projects, folders that collect the models, data, runs, and outputs of one study (in `~/arras-projects` unless `--root` or `ARRAS_PROJECTS` says otherwise; the page's projects folder dropdown changes it), and edits the active model of a project in the editors of its modules: a project that uses `module pypower;` edits it in Arras PyPower, the editor of the `arras-pypower` distribution, whose tabs (*Network*, *Case*, *Multistep*) and solver dropdowns (*Run PF*, *Run OPF*) appear in the page. The page follows [`UIDESIGN.md`](UIDESIGN.md): a top bar with the project name, the projects folder, *Undo*/*Redo*, the active module, and its solvers; a *Project* tab with *New*, *Open* (including *Archive…*, which opens a project from a zip file), *Save*, *Save as*, *Archive* (downloads the project as a zip file), the files, and the module manager; the module's tabs; and *Results*, *Issues*, *Agent*, and *Settings*. Models whose modules provide no editor open in a text editor that checks them with `arras.model`.
 
 The page server accepts connections from the local machine only, unless `--remote` is given: `arras --remote` listens on every interface and accepts browsers at any address, and `arras --remote MASK` accepts only those whose address is in `MASK` (comma-separated addresses or networks, such as `192.168.1.0/24,10.0.0.5`). The server prints a URL with the machine's host name and the session token for remote browsers. Remote access uses plain HTTP, so use it on trusted networks only.
 
