@@ -36,4 +36,8 @@ The UI is based on the `eudoxys/ppedit` package with the following changes:
 
 15. Projects, model and data files, and modules can come from URLs: the `Project` tab has `Download…` (a project from an archive, a GitHub repository or folder, or a model), the files section has `Import URL…` next to `Upload…`, and the `Install module` dialog takes an optional URL to install the module from.
 
-The implementation is described in `DESIGN.md` decisions 16.14 to 16.22 and 16.25 to 16.28, and the page protocol between the Arras Energy page and the module editors in the `arras.editor` documentation.
+## Request (maintainer, 2026-12-14, #152)
+
+16. The `Project` tab has an `Archive` button to the right of `Save as…`, which downloads a zip file archive of the current project. The `Open` dropdown has an `Archive…` item, which opens a zip file upload dialog; the uploaded archive is extracted into a new folder of the projects folder and the project opens.
+
+The implementation is described in `DESIGN.md` decisions 16.14 to 16.22, 16.25 to 16.28, and 16.33, and the page protocol between the Arras Energy page and the module editors in the `arras.editor` documentation.

@@ -1,4 +1,4 @@
-# pylint: disable=line-too-long
+# pylint: disable=line-too-long,too-many-lines
 """Arras Energy page server
 
 `create_app` returns the Flask application behind `arras --edit`: the
@@ -47,6 +47,12 @@ All `POST` requests must carry the header `X-Arras: 1` and a JSON body
     repository or folder, or a `.glm` or `.json` model
     (`Workspace.download()`, decision 16.27); with `reuse`, the project
     already downloaded from `url`, if there is one
+  - `POST /api/projects/upload`: form fields `file` (a zip archive) and
+    `name`? -> the new project, extracted from the archive
+    (`Workspace.unarchive()`, decision 16.33; `name` defaults to the
+    archive's file name without `.zip`)
+  - `GET /api/projects/<name>/archive`: `NAME.zip`, a zip archive of the
+    project (`Project.archive()`, decision 16.33), sent as a download
   - `GET /api/projects/<name>`: project (`Project.to_dict()`; each file of
     `models` also has `modules`, the modules it uses, `editors`, the modules
     whose editors open it, and `missing`, the modules no installed
@@ -156,12 +162,13 @@ import logging
 import hashlib
 import secrets
 import ipaddress
+import tempfile
 import threading
 import subprocess
 import urllib.parse
 import importlib.metadata
 
-from flask import Flask, Response, jsonify, redirect, request, send_from_directory, abort
+from flask import Flask, Response, jsonify, redirect, request, send_file, send_from_directory, abort
 
 import arras.urls
 
@@ -619,6 +626,28 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
             None if description is None or str(description).strip() == "" else str(description),
             reuse=bool(data.get("reuse")))
         return jsonify(project_dict(project))
+
+    @app.post("/api/projects/upload")
+    def upload_project():
+        item = request.files.get("file")
+        if item is None:
+            raise ProjectError("no archive uploaded")
+        name = str(request.form.get("name") or "").strip() or None
+        project = workspace().unarchive(item.stream, name, filename=os.path.basename(item.filename or "") or None)
+        return jsonify(project_dict(project))
+
+    @app.get("/api/projects/<name>/archive")
+    def archive_project(name):
+        project = workspace().get(name)
+        out = tempfile.TemporaryFile() # pylint: disable=consider-using-with # closed by Flask after the response
+        try:
+            project.archive(out)
+            out.seek(0)
+        except BaseException:
+            out.close()
+            raise
+        return send_file(out, mimetype="application/zip", as_attachment=True,
+            download_name=f"{project.name}.zip", max_age=0)
 
     @app.get("/api/projects/<name>")
     def get_project(name):
