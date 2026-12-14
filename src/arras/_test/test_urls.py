@@ -187,8 +187,9 @@ def test_read_json(web):
         Model().read_json(web.url("none.json"))
 
 def test_read_errors(web):
-    with pytest.raises(ModelError, match="file type '.csv' is not supported"):
-        Model().read(web.write("x.csv", "a"))
+    # .txt: no converter claims it (.csv is now the OpenSTEF format of converters.arras)
+    with pytest.raises(ModelError, match="file type '.txt' is not supported"):
+        Model().read(web.write("x.txt", "a"))
     with pytest.raises(ModelError, match=r"m\.glm: unable to download .*HTTP 404"):
         Model().read_glm(web.url("m.glm"))
 
