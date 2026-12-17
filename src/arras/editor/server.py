@@ -26,7 +26,8 @@ All `POST` requests must carry the header `X-Arras: 1` and a JSON body
     (`arras.editor.servers.TOOLS`), `folders` (`arras.editor.project.FOLDERS`),
     `model_formats`, `text_formats`, `editors` (`Editor.to_dict()` of each
     installed module editor), `installs` (whether module installs are on),
-    `urls` (whether URL access is on, `arras.urls.enabled()`)
+    `urls` (whether URL access is on, `arras.urls.enabled()`), `console`
+    (whether the server takes terminal commands, `arras.editor.console`)
   - `GET /api/about?project=NAME`: `{"application", "project", "modules"}`
     for the About box (decision 16.26): `application` is `about("arras")`
     (`distribution`, `version`, `license`, `copyright`, `summary`,
@@ -110,6 +111,17 @@ All `POST` requests must carry the header `X-Arras: 1` and a JSON body
   - `POST /api/editor/stop`: `{"project", "file"?, "module"?}` -> `{"stopped": bool}`
     (without `file`, every editor server of the project)
   - `POST /api/exit`: stop the editor servers and the page server
+  - `GET /api/commands?client=ID&after=N`: terminal commands for the
+    page `ID` numbered after `N` (decision 16.34,
+    `arras.editor.console.Commands.poll()`): `{"commands": [{"id",
+    "type", ...}], "last"}`, waiting up to 20 s for one; without `after`,
+    none and the current number, at once. Status 404 when the server takes
+    no terminal commands
+  - `POST /api/commands/reply`: `{"client", "id", "reply"}` -> the page's
+    answer to command `id`
+  - `POST /api/commands/leave`: `{"token", "client"}` (`exit_token` of
+    `/api/meta`; sent with `navigator.sendBeacon()` when the page
+    unloads) -> page `client` no longer counts as open
   - `POST /api/exit/beacon`: `{"token"}` (`exit_token` of `/api/meta`) ->
     `{"exit": true}`: what the page sends with `navigator.sendBeacon()` when
     the user closes or leaves its window (after the browser asked); stops
@@ -176,6 +188,7 @@ from arras.editor import (Editor, EditorError, PROTOCOL, editors, editors_for, m
     module_info, set_globals, remove_module)
 from arras.editor.project import Workspace, Project, ProjectError, FOLDERS, check_name
 from arras.editor.servers import TOOLS, EditorServers
+from arras.editor.console import Commands
 
 _logger = logging.getLogger(__file__)
 
@@ -197,6 +210,10 @@ other request in that time (the page reloading) cancels it"""
 
 MAX_UPLOAD = 512 * 1024 * 1024
 """Largest accepted upload request, in bytes"""
+
+BEACONS = ("/api/exit/beacon", "/api/commands/leave")
+"""Requests that `navigator.sendBeacon()` sends: they carry the
+`exit_token` of `/api/meta` instead of the `X-Arras` header"""
 
 _LOOPBACK = {"localhost", "127.0.0.1", "[::1]", "::1"}
 
@@ -360,8 +377,14 @@ def token_cookie(token:str) -> str:
     across ports, so each server has its own cookie)"""
     return "arras_" + hashlib.sha256(token.encode()).hexdigest()[:12]
 
+class _CommandError(Exception):
+    """A refused terminal command request (`/api/commands`), with its HTTP status"""
+    def __init__(self, message:str, status:int):
+        super().__init__(message)
+        self.status = status
+
 def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorServers|None=None, # pylint: disable=too-many-arguments,too-many-positional-arguments
-        token:str|None=None, allow_from:list|None=None) -> Flask:
+        token:str|None=None, allow_from:list|None=None, commands:Commands|None=None) -> Flask:
     """Create the page application
 
     Arguments
@@ -377,6 +400,9 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
     - `allow_from`: client networks accepted when `allow_remote` is `True`
       (`parse_mask()`; `None`: every address); loopback clients are always
       accepted
+    - `commands`: terminal commands sent to the pages
+      (`arras.editor.console.Commands`), or `None` when the server takes
+      none
 
     Returns
     -------
@@ -435,10 +461,10 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
                 if request.path.startswith("/api/"):
                     return jsonify(error=message), 403
                 return Response(message + "\n", status=403, mimetype="text/plain")
-        if pending_exit["timer"] is not None and request.path != "/api/exit/beacon":
+        if pending_exit["timer"] is not None and request.path not in BEACONS:
             pending_exit["timer"].cancel() # the page came back (a reload): keep running
             pending_exit["timer"] = None
-        if request.method == "POST" and request.path == "/api/exit/beacon":
+        if request.method == "POST" and request.path in BEACONS:
             sent = str((request.get_json(silent=True) or {}).get("token", ""))
             if not request.is_json or not secrets.compare_digest(sent, exit_token):
                 return jsonify(error="invalid exit token"), 403
@@ -556,7 +582,7 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
         return jsonify(application="arras", version=_version(), protocol=PROTOCOL, exit_token=exit_token, root=workspace().root,
             home=os.path.expanduser("~"), tools=TOOLS, folders=FOLDERS, model_formats=model_formats(editors_now),
             text_formats=TEXT_FORMATS, editors=[x.to_dict() for x in editors_now.values()],
-            installs=Model.module_installer is not None, urls=arras.urls.enabled())
+            installs=Model.module_installer is not None, urls=arras.urls.enabled(), console=commands is not None)
 
     @app.get("/api/about")
     def about_page():
@@ -1006,6 +1032,46 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
             return jsonify(stopped=len(servers.running()) < before)
         path = project.resolve("models", data["file"])
         return jsonify(stopped=servers.stop(path, data.get("module") or None))
+
+    def command_request() -> tuple[str, dict]:
+        """The client id and arguments of a command request, or raise `_CommandError`"""
+        if commands is None:
+            raise _CommandError("this server takes no terminal commands", 404)
+        data = body() if request.method == "POST" else request.args
+        client = str(data.get("client") or "")
+        if not client or len(client) > 64:
+            raise _CommandError("missing or invalid client id", 400)
+        return client, data
+
+    @app.errorhandler(_CommandError)
+    def _command_error(err):
+        return jsonify(error=str(err)), err.status
+
+    @app.get("/api/commands")
+    def commands_poll():
+        client, data = command_request()
+        try:
+            after = None if data.get("after") in (None, "") else int(data["after"])
+        except ValueError as err:
+            raise _CommandError("after must be an integer", 400) from err
+        return jsonify(commands.poll(client, after))
+
+    @app.post("/api/commands/reply")
+    def commands_reply():
+        client, data = command_request()
+        try:
+            command = int(data.get("id"))
+        except (TypeError, ValueError) as err:
+            raise _CommandError("id must be an integer", 400) from err
+        reply = data.get("reply")
+        commands.reply(client, command, reply if isinstance(reply, dict) else {})
+        return jsonify(ok=True)
+
+    @app.post("/api/commands/leave")
+    def commands_leave():
+        client, _ = command_request()
+        commands.forget(client)
+        return jsonify(ok=True)
 
     @app.post("/api/exit")
     def exit_server():

@@ -61,6 +61,26 @@ Run it alone with:
 
 	pytest src/arras/_test/test_editor_container.py
 
+test_editor_console.py
+----------------------
+
+Fast tests of the terminal commands of the page server
+(`arras.editor.console`, decision 16.34), with stand-in pages (threads
+that poll `Commands`) and no browser:
+
+- `Commands`: polls, replies, waiting, pages that stop polling or leave;
+- the routes `GET /api/commands`, `POST /api/commands/reply`, and
+  `POST /api/commands/leave`, and `console` in `/api/meta`;
+- `help`, `open`, unknown commands, `save` and `save NAME` (one page only),
+  `close` and `quit` asking when a module editor has unsaved changes,
+  `quit --save` not stopping when a save fails, `quit --force`;
+- Ctrl-C twice, a command between two Ctrl-C, the end of standard input;
+- `serve()` with terminal commands, and `arras --no-input`.
+
+Run it alone with:
+
+	pytest src/arras/_test/test_editor_console.py
+
 test_examples.py
 ----------------
 

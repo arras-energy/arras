@@ -1526,17 +1526,7 @@ function exitServer() {
   const stop = async () => {
     S.exited = true;
     try { await api("/api/exit", {}); } catch (_) { /* already stopped */ }
-    closeFrames();
-    window.close();
-    $("#tabs").replaceChildren();
-    $("#solvers").replaceChildren();
-    S.loading++;
-    clearInterval(progressTick); clearTimeout(progressTimer);
-    S.progress = null; renderProgress();
-    $("#main").className = "";
-    $("#page").hidden = false;
-    $("#page").replaceChildren(h("div", { class: "card" }, h("h1", {}, "Arras Energy stopped"),
-      h("p", { class: "muted" }, "You can close this tab. Run arras --edit to start Arras Energy again.")));
+    stopped("exit");
   };
   const dirty = [...S.frames.values()].filter(f => f.state && f.state.dirty);
   const dlg = $("#dialog"), form = $("#dialog-form");
@@ -1549,6 +1539,84 @@ function exitServer() {
       h("button", { type: "button", class: "primary danger-fill", onclick: () => { dlg.close(); guarded(stop); } }, "Yes")));
   form.onsubmit = (e) => e.preventDefault();
   dlg.showModal();
+}
+
+// After the server stopped ("exit", or "quit" from the terminal) or the
+// terminal closed the page ("close", 16.34): close the window, or say that
+// the tab can be closed. S.exited keeps the page from asking to leave and
+// from stopping the server (the beacon).
+function stopped(how) {
+  S.exited = true;
+  closeFrames();
+  window.close();
+  $("#tabs").replaceChildren();
+  $("#solvers").replaceChildren();
+  S.loading++;
+  clearInterval(progressTick); clearTimeout(progressTimer);
+  S.progress = null; renderProgress();
+  $("#main").className = "";
+  $("#page").hidden = false;
+  $("#page").replaceChildren(how === "close"
+    ? h("div", { class: "card" }, h("h1", {}, "Arras Energy page closed"),
+      h("p", { class: "muted" }, "The page was closed from the terminal, and the server is still running. You can close this tab; type open in the terminal to open the page again."))
+    : h("div", { class: "card" }, h("h1", {}, "Arras Energy stopped"),
+      h("p", { class: "muted" }, `${how === "quit" ? "The server was stopped from the terminal. " : ""}You can close this tab. Run arras to start Arras Energy again.`)));
+}
+
+// ---- terminal commands (16.34) ----------------------------------------------------
+// When the server takes terminal commands (meta.console), the page polls
+// GET /api/commands (a long poll) and answers each command with
+// POST /api/commands/reply: "state" (the module editors with unsaved
+// changes), "save" (saveAll, then Save as when a name is given), "close"
+// (stop the project's editors and close the page; the server keeps running),
+// and "exit" (the server stops).
+
+const CLIENT = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+
+async function pollCommands() {
+  let after = null;
+  while (!S.exited) {
+    try {
+      const data = await api(`/api/commands?client=${enc(CLIENT)}${after === null ? "" : `&after=${after}`}`);
+      after = data.last;
+      for (const c of data.commands) {
+        if (S.exited) break;
+        await runCommand(c);
+      }
+    } catch (_) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));  // the server is busy or stopped
+    }
+  }
+}
+
+async function runCommand(c) {
+  let reply, then = null;
+  try {
+    if (c.type === "close" || c.type === "exit") {
+      if (c.type === "close" && S.project) await api("/api/editor/stop", { project: S.project.name }).catch(() => {});
+      reply = { ok: true };
+      then = () => stopped(c.type === "exit" ? "quit" : "close");
+    } else {
+      reply = { ok: true, ...(await terminalCommand(c)) };
+    }
+  } catch (err) {
+    reply = { ok: false, error: err.message };
+  }
+  await api("/api/commands/reply", { client: CLIENT, id: c.id, reply }).catch(() => {});
+  if (then) then();
+}
+
+async function terminalCommand(c) {
+  const p = S.project;
+  if (c.type === "state") return { project: p ? p.name : null, dirty: dirtyFrames().map(f => `${f.title} (${f.file})`) };
+  if (c.type !== "save") throw new Error(`unknown command ${c.type}`);
+  if (!p) return { project: null };
+  if (!(await saveAll())) throw new Error(`project ${p.name}: a module editor could not save its model`);
+  if (!c.name) return { project: p.name };
+  const copy = await api(projectApi("/copy"), { new: c.name });
+  await loadProjects();
+  await go(copy.name);
+  return { project: p.name, copy: copy.name };
 }
 
 // Closing the window does what Exit does (16.22): the browser asks first (in
@@ -1591,6 +1659,11 @@ async function start() {
     if (mod && e.key.toLowerCase() === "z" && !inField && activeFrame()) { e.preventDefault(); post(activeFrame(), { type: e.shiftKey ? "redo" : "undo" }); }
   });
   window.addEventListener("beforeunload", (e) => { if (closing()) { e.preventDefault(); e.returnValue = ""; } });
+  window.addEventListener("pagehide", () => {  // the page no longer takes terminal commands (16.34)
+    if (S.meta && S.meta.console && S.meta.exit_token) {
+      navigator.sendBeacon("/api/commands/leave", new Blob([JSON.stringify({ token: S.meta.exit_token, client: CLIENT })], { type: "application/json" }));
+    }
+  });
   window.addEventListener("pagehide", () => {  // reached only after the user chose to leave
     if (!S.exited && S.meta && S.meta.exit_token) {
       navigator.sendBeacon("/api/exit/beacon", new Blob([JSON.stringify({ token: S.meta.exit_token })], { type: "application/json" }));
@@ -1621,6 +1694,7 @@ async function start() {
     if (splashStatus === "busy") splashProgress("Ready", { status: "done" });  // a project load reports its own end
     closeSplash();
   }
+  if (S.meta && S.meta.console) pollCommands();
   // file lists change when the text editor (another tab) saves
   window.addEventListener("focus", () => { if (S.project && S.tab === "project") reloadProject().catch(() => {}); });
 }

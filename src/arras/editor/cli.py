@@ -15,6 +15,7 @@ Examples
     arras --remote
     arras --remote 192.168.1.0/24,10.0.0.5
     arras --docker
+    arras --no-input
 
 `arras` opens the page unless `--run` is given (`arras.main`); `--edit` is
 accepted and ignored.
@@ -50,6 +51,13 @@ Arras Energy image instead of in this Python, and opens the page in a
 browser when the server answers (`arras.editor.container`, decision
 16.31); `--image IMAGE` and `--no-pull` choose the image. `--host` and a
 `--remote` mask are refused with `--docker`.
+
+While the server runs, the terminal takes commands (decision 16.34,
+`arras.editor.console`): `open` opens the page again, `close` closes the
+open pages, `save [NAME]` saves the open project (as project `NAME`), and
+`quit [--force|--save]` stops the server; Ctrl-C must be pressed twice.
+`--no-input`, or a standard input or output that is not a terminal (a
+service, a container), turns them off: a single Ctrl-C stops the server.
 
 The environment variable `ARRAS_TOKEN` gives the session token of a
 server that `serve()` starts (at least 16 characters; default: a new
@@ -200,7 +208,7 @@ def download_project(url:str, root:str, base:str, meta:dict|None) -> str:
     return name
 
 def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|None=None, # pylint: disable=too-many-locals,too-many-statements,too-many-arguments,too-many-positional-arguments,too-many-branches
-        browser:bool=True, remote:str|None=None) -> int:
+        browser:bool=True, remote:str|None=None, console:bool|None=None) -> int:
     """Open the Arras Energy page on the server at `host`:`port`, starting
     the server if none is running there
 
@@ -214,6 +222,9 @@ def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|Non
     - `remote`: client address mask of `--remote`
       (`arras.editor.server.parse_mask()`; `"any"` or `""`: every address),
       or `None` without `--remote`; ignored when a running server is reused
+    - `console`: take terminal commands (`arras.editor.console`, decision
+      16.34); `None` (default): when standard input and output are
+      terminals; `False` (`--no-input`): only Ctrl-C stops the server
 
     Returns
     -------
@@ -263,11 +274,15 @@ def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|Non
     if project:
         Workspace(root).get(project) # raises ProjectError if missing
     server = None
+    from arras.editor.console import Commands, Console
+    if console is None:
+        console = sys.stdin is not None and sys.stdin.isatty() and sys.stdout.isatty()
+    commands = Commands() if console else None
     servers = EditorServers("127.0.0.1" if local else host)
     token = session_token()
     url = f"{base}?token={token}{page}"
     app = create_app(root, allow_remote=not local, shutdown=lambda: server.shutdown(), servers=servers, token=token,
-        allow_from=allow_from)
+        allow_from=allow_from, commands=commands)
     server = make_server(host, port, app, threaded=True)
     tokens = _write_token(port, token, app.config["WORKSPACE"].root)
     print("")
@@ -281,14 +296,22 @@ def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|Non
             " (and this machine)")
         print("    Remote access uses plain HTTP: use it on trusted networks only")
     print("")
-    print("    Ctrl-C to stop server")
+    if console:
+        print("    Type help for the commands; Ctrl-C twice to stop server")
+    else:
+        print("    Ctrl-C to stop server")
     if browser:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     try:
-        server.serve_forever()
+        if console:
+            run_console(server, Console(commands, url))
+        else:
+            server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        if commands:
+            commands.close()
         servers.stop_all()
         server.server_close()
         if _read_token(port) == token:
@@ -297,6 +320,28 @@ def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|Non
     print("Arras Energy: thanks for using Arras Energy!")
     print("")
     return 0
+
+def run_console(server, console) -> str:
+    """Run `server` (a werkzeug server) in a thread and `console` (an
+    `arras.editor.console.Console`) in this one, until a terminal command
+    or Ctrl-C twice stops the server, or it stops on its own (the page's
+    *Exit*); return how it stopped (`Console.run()`)"""
+    stopped = threading.Event()
+    def serve_forever():
+        try:
+            server.serve_forever()
+        finally:
+            stopped.set()
+    thread = threading.Thread(target=serve_forever, name="arras-server", daemon=True)
+    thread.start()
+    how = console.run(stopped)
+    if how == "interrupt":
+        print("")
+        console.stop_pages(timeout=1.0) # the pages say that the server stopped
+    if not stopped.is_set():
+        server.shutdown()
+    thread.join(5)
+    return how
 
 def without_editor(modules:list[str]|None, available:dict[str, Editor]) -> str|None:
     """How to get an editor for modules whose installed distribution has none
@@ -395,6 +440,8 @@ def main(argv:list[str]|None=None) -> int:
         "ghcr.io/arras-energy/arras:latest)")
     parser.add_argument("--no-pull", action="store_true", help="with --docker, do not pull the image first")
     parser.add_argument("--no-browser", action="store_true", help="do not open a browser")
+    parser.add_argument("--no-input", action="store_true",
+        help="take no commands in the terminal: only Ctrl-C stops the server")
     parser.add_argument("--debug", action="store_true", help="debug messages and tracebacks")
     args = parser.parse_args(argv)
     logging.basicConfig()
@@ -420,7 +467,8 @@ def main(argv:list[str]|None=None) -> int:
         if args.image or args.no_pull:
             raise ValueError("--image and --no-pull need --docker")
         host = args.host or ("0.0.0.0" if args.remote is not None else "127.0.0.1")
-        return serve(args.root, host, args.port or DEFAULT_PORT, project, not args.no_browser, args.remote)
+        return serve(args.root, host, args.port or DEFAULT_PORT, project, not args.no_browser, args.remote,
+            **({"console": False} if args.no_input else {}))
     except Exception as err: # pylint: disable=broad-exception-caught
         if args.debug:
             raise

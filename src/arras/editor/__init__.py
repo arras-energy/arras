@@ -7,6 +7,7 @@ Syntax
 
     arras [--edit] [PROJECT|-P|--project PROJECT] [-r|--root ROOT]
           [-p|--port PORT] [--host HOST] [--remote [MASK]] [--no-browser]
+          [--no-input]
           [--docker [--image IMAGE] [--no-pull]] [--debug]
 
 `arras` without `--run` (decision 2.1; `--edit` is optional) opens the
@@ -75,7 +76,32 @@ Options
 
   - `--no-browser`: do not open a browser
 
+  - `--no-input`: take no commands in the terminal; a single Ctrl-C
+    stops the server (see *Terminal commands*)
+
   - `--debug`: show debug messages and raise exceptions with a traceback
+
+Terminal commands
+-----------------
+
+While the server runs in a terminal, the terminal takes commands
+(decision 16.34, `arras.editor.console`):
+
+  - `open`: open the page in a browser again
+  - `close`: close the open pages (asks first when a module editor has
+    unsaved changes); the server keeps running
+  - `save`: every open page saves its project, as *Save* does
+  - `save NAME`: the open page saves its project as project `NAME`, as
+    *Save as* does, and opens it (one page must be open)
+  - `quit`: stop the server (asks first when a module editor has unsaved
+    changes); `quit --force` stops it without asking, `quit --save` saves
+    every open project first
+  - `help`: list the commands
+
+Ctrl-C must be pressed twice to stop the server without saving. With
+`--no-input`, or when standard input or output is not a terminal (a
+service or a container), the terminal takes no commands and a single
+Ctrl-C stops the server.
 
 Page layout
 -----------
