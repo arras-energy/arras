@@ -40,4 +40,8 @@ The UI is based on the `eudoxys/ppedit` package with the following changes:
 
 16. The `Project` tab has an `Archive` button to the right of `Save as…`, which downloads a zip file archive of the current project. The `Open` dropdown has an `Archive…` item, which opens a zip file upload dialog; the uploaded archive is extracted into a new folder of the projects folder and the project opens.
 
+## Request (maintainer, 2026-12-20, #161)
+
+17. The list of globals on the `Settings` page can be long and is not ordered in any particular way, so a sort beside the heading for the global name orders it by name.
+
 The implementation is described in `DESIGN.md` decisions 16.14 to 16.22, 16.25 to 16.28, and 16.33, and the page protocol between the Arras Energy page and the module editors in the `arras.editor` documentation.

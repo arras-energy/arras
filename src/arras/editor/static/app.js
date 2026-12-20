@@ -36,6 +36,7 @@ const S = {
   globalsEdit: {},     // module -> {global name -> value typed and not applied}
   globalsTab: null,    // module whose globals the Settings tab shows ("arras": the globals of no module)
   globalsFilter: "",   // text filtering the globals shown
+  globalsSort: 0,      // order of the globals shown: 0 as defined, 1 by name ascending, -1 by name descending
   browse: null,        // projects folder chooser: {path, parent, folders, projects}
   settings: loadSettings(),
   resSort: {},         // Results table title -> {col, dir}
@@ -422,7 +423,7 @@ async function openProject(name) {
     return;
   }
   store(PROJECT_KEY, name);
-  S.info = {}; S.infoError = {}; S.globalsEdit = {}; S.globalsTab = null; S.globalsFilter = "";
+  S.info = {}; S.infoError = {}; S.globalsEdit = {}; S.globalsTab = null; S.globalsFilter = ""; S.globalsSort = 0;
   render();
   await loadModules();
 }
@@ -1420,6 +1421,17 @@ async function applyGlobals(module) {
   }
 }
 
+// The Global column heading, with the button that sorts the globals by name (#161):
+// as defined, then ascending, then descending, then as defined again
+function globalsNameHeading() {
+  const dir = S.globalsSort;
+  const next = dir === 0 ? "ascending" : dir > 0 ? "descending" : "in the order defined";
+  return h("th", { class: "sortable" + (dir > 0 ? " asc" : dir < 0 ? " desc" : ""), "aria-sort": dir > 0 ? "ascending" : dir < 0 ? "descending" : "none" },
+    h("button", { class: "sort-button", title: `Sort the globals by name ${next}`, "aria-label": `Sort the globals by name ${next}`,
+      onclick: () => { S.globalsSort = dir === 0 ? 1 : dir > 0 ? -1 : 0; renderPage(); } },
+      "Global", h("span", { class: "sort-mark", "aria-hidden": "true" }, dir > 0 ? "▲" : dir < 0 ? "▼" : "⇅")));
+}
+
 // Globals by module, one tab each: arras (the globals of no module) and the project's modules
 function globalsGroup() {
   const p = S.project;
@@ -1442,6 +1454,7 @@ function globalsGroup() {
   const changed = Object.keys(edits).length;
   const q = S.globalsFilter.toLowerCase();
   const shown = info.globals.filter(g => !q || g.name.toLowerCase().includes(q) || (g.description || "").toLowerCase().includes(q));
+  if (S.globalsSort) shown.sort((a, b) => S.globalsSort * a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
   const filter = h("input", { type: "search", class: "globals-filter", placeholder: `Filter ${info.globals.length} globals`, value: S.globalsFilter,
     "aria-label": "Filter the globals", oninput: (e) => { S.globalsFilter = e.target.value; renderPage(); const el = $(".globals-filter"); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } } });
   const locked = !!info.warning;  // arras.model cannot read the model: defaults, read-only
@@ -1450,7 +1463,7 @@ function globalsGroup() {
     h("div", { class: "hint" }, p.model ? `Values in models/${p.model}. Applying rewrites the model file with arras.model (comments and macros are not kept) and restarts the module editors.` : "Default values: the project has no model yet."),
     filter,
     h("table", { class: "globals" },
-      h("thead", {}, h("tr", {}, h("th", {}, "Global"), h("th", {}, "Value"), h("th", {}, "Unit"), h("th", {}, "Description"))),
+      h("thead", {}, h("tr", {}, globalsNameHeading(), h("th", {}, "Value"), h("th", {}, "Unit"), h("th", {}, "Description"))),
       h("tbody", {}, shown.map(g => h("tr", { class: g.name in edits ? "changed" : null },
         h("td", { class: "fname", title: `${module === CORE ? "" : `${module}::`}${g.name} (${g.type}, ${g.access.toLowerCase()})` }, g.name),
         h("td", {}, globalInput(module, g, locked)), h("td", { class: "muted" }, g.unit || ""), h("td", { class: "muted" }, g.description))))),
