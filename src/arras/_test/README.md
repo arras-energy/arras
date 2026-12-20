@@ -307,6 +307,10 @@ Fast, self-contained tests of `arras.runner` and `arras.main`:
 - the progress callback (argument selection, the `init`, `step`, and `done`
   stages (#116), stop by returning `False`,
   callbacks that raise) and background runs with `wait()` and `stop()`;
+- realtime mode (#157): `run_realtime` starting now, a past `stoptime`
+  becoming `NEVER`, 1 s steps on the wall clock, seconds skipped when the
+  run falls behind, `enter_realtime`, iterations at the clock, `stop()`
+  during the wait, and `realtime_metric`, with a stand-in wall clock;
 - module solvers in the loop: call order relative to the object handlers,
   `preinit` before the objects initialize (none initialize when it fails)
   and `postinit` (or `init`) after them, including deferred objects,
@@ -483,3 +487,28 @@ opening, listing, and stopping editor servers, and `/api/exit`.
 Run them alone with:
 
 	pytest src/arras/_test/test_editor.py src/arras/_test/test_editor_server.py
+
+test_editor_qsts.py
+-------------------
+
+Tests of the QSTS runs of the page (`arras.editor._qsts`, decision 16.35;
+#157): a timeseries run of a project's model through `POST` and `GET
+/api/projects/<name>/qsts` (its steps, progress, output lines, and output
+file), a realtime run locked to the wall clock and stopped with
+`/qsts/stop`, a second run refused while one runs, a failed run, the
+errors (no model, unknown mode, unknown project), a deleted project
+stopping its run, the run process's protocol lines, the conversion of a
+model in another format to `runs/STEM.glm` (written when missing or
+older than the model, kept otherwise; an unreadable model fails with
+`LDERR`), the recorded globals applied by every conversion, and a PYPOWER
+`.py` case project: its run, and its *Settings* globals read from and
+written to `runs/STEM.glm` and the record, kept after the model changes
+and used by the run; and the time series of a PYPOWER case played into
+runs (`arras.editor._players`): series combined by time and by step, the
+player files (base load `S` of buses, generator limits), the clock set
+from the series unless set on *Settings*, realtime runs played from now,
+and series that do not fit the model (the case tests are skipped when
+`arras-pypower` is not installed). Each run is a
+separate Python process; the tests take a few seconds.
+
+	pytest src/arras/_test/test_editor_qsts.py

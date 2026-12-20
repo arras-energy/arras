@@ -130,7 +130,21 @@ expected to satisfy:
 12. A handler or solver may call `Runner.current().setexitcode(code)` to
     end a run that otherwise succeeds with `code`, as gridlabd's
     `exec_setexitcode()` does; the run goes on.
-13. When the run ends, also after a failure, the files named by GLM
+13. In realtime mode (the `run_realtime` global true, or from the time
+    step whose clock reaches `enter_realtime`), the clock is locked to the
+    wall clock, as gridlabd's `exec_start()` does with `run_realtime` 1:
+    a run that starts in realtime mode starts now (the `starttime` global
+    is set to the current second, and a `stoptime` before it becomes
+    `NEVER`), and each time step lasts 1 s: the next time is the second
+    after the later of the clock and the wall clock, and the run waits
+    until the wall clock reaches it. A run that falls behind skips the
+    seconds it missed (a verbose message says so). Event times returned
+    by handlers and solvers do not change the step, but an iteration at
+    the same time still runs before the clock advances. `stop()` ends the
+    wait at once. The `realtime_metric` global is the fraction of each
+    second spent waiting, averaged with weight 0.9 on the previous value
+    (1 means idle, 0 means behind).
+14. When the run ends, also after a failure, the files named by GLM
     `#output` macros (`arras.model.Model.outputs`) are written before the
     `-o` file, and then the GLM `#on_exit CODE COMMAND` commands
     (`arras.model.Model.on_exit`) run in order: those whose `CODE` is the
@@ -291,7 +305,7 @@ Caveats
 - Python handlers that `print` write to `sys.stdout` of the process; use
   `Runner.current().output()` to add lines to `stdout`.
 - `-W`, `-M`, and gridlabd's other options are not supported, nor are
-  realtime mode, deltamode (a warning is written when a module has a
+  deltamode (a warning is written when a module has a
   `deltamode_desired` solver), multithreading, link and instance times,
   filters, and script events.
 - `${PYTHON ...}`, `${SHELL ...}`, `python:` handlers, and shell handlers
@@ -335,6 +349,12 @@ Differences from gridlabd (as of gridlabd master 076e78a, 2026-08-16)
     calls `module_initall()` before any object initializes. Module
     `preinit` solvers, and Python module `on_preinit(t)` functions, which
     gridlabd does not have, run at gridlabd's point.
+11. In realtime mode an iteration at the same time (an event at the
+    clock) runs before the clock advances, and `realtime_metric` is the
+    averaged fraction of each second spent waiting; gridlabd's realtime
+    loop replaces the clock at every iteration and sets
+    `realtime_metric` to 0 only when it skips seconds and to 1 only when
+    it sleeps whole seconds.
 
 References
 ----------
@@ -360,6 +380,7 @@ import logging
 import importlib
 import threading
 import subprocess
+import time
 from typing import Any, Callable
 
 import arras.folders
@@ -378,6 +399,10 @@ TS_NEVER = (1 << 63) - 1
 TS_INVALID = -1
 """Timestamp that reports a failure (gridlabd `TS_INVALID`)"""
 
+REALTIME_DECAY = 0.9
+"""Weight of the previous `realtime_metric` value in the average (gridlabd
+`realtime_metric_decay`)"""
+
 PASSES = (("presync", True), ("sync", False), ("postsync", True))
 """Synchronization passes in order, each with `True` for top-down
 (gridlabd `GldExec::passtype[]`: `PC_PRETOPDOWN`, `PC_BOTTOMUP`,
@@ -392,6 +417,11 @@ INIT_DEFER = 2
 PYTHON_MODULE_EVENTS = ("preinit", "init", "postinit", "precommit", "presync", "sync", "postsync", "commit", "term")
 """Event handlers that a Python module loaded by GLM `module NAME;` may
 define as `on_<event>(t)` (gridlabd `python_module_load()`)"""
+
+def _realtime_sleep(stop:threading.Event, delay:float) -> bool:
+    """@private Wait `delay` seconds for the wall clock in realtime mode;
+    `True` when `stop` was set during the wait (tests replace it)"""
+    return stop.wait(delay)
 
 class RunnerError(ArrasException):
     """Runner error"""
@@ -750,12 +780,19 @@ class Runner: # pylint: disable=too-many-instance-attributes
                 parent = objects[parent].get("parent")
         return ranks
 
-    def _simulate(self, initialize_only:bool) -> None: # pylint: disable=too-many-locals
+    def _simulate(self, initialize_only:bool) -> None: # pylint: disable=too-many-locals,too-many-branches,too-many-statements
         globs = self.model.globals
         objects = self.model.objects
         names = sorted(objects, key=lambda name: objects[name].id)
         start = globs.getvalue("starttime")
         stop = globs.getvalue("stoptime")
+        if globs.getvalue("run_realtime"): # realtime starts now (gridlabd exec_start())
+            start = int(time.time())
+            globs.set("starttime", start)
+            if stop != TS_ZERO and stop < start:
+                stop = TS_NEVER
+                globs.set("stoptime", stop)
+            self._verbose(f"realtime mode starts now ({globs.timestamp_to_string(start)})")
         if stop == TS_ZERO:
             stop = TS_NEVER
             globs.set("stoptime", stop)
@@ -876,11 +913,20 @@ class Runner: # pylint: disable=too-many-instance-attributes
         mts = globs.getvalue("minimum_timestep")
         others = XS_ALL & ~(XS_SCHEDULE|XS_LOADSHAPE)
         counter = limit
+        enter = globs.getvalue("enter_realtime")
+        realtime = False
         self._step, self._hard = start, True
         while self._hard and self._step != TS_NEVER and self._step <= stop:
             if self._stop.is_set():
                 self.stopped = True
                 return
+            if realtime and self._step != self.clock:
+                self._step = self._realtime_wait(self._step)
+                if self._step is None:
+                    self.stopped = True
+                    return
+                if self._step > stop:
+                    break
             self.clock = self._step
             globs.set("clock", self.clock)
             self._step, self._hard = TS_NEVER, False
@@ -933,6 +979,11 @@ class Runner: # pylint: disable=too-many-instance-attributes
                     self._post(self._dispatch(exitcodes.RUNERR, "on_sync", Module.syncall, self.clock), "module on_sync")
                 self._post(self._dispatch(exitcodes.RUNERR, "transforms", Module.transformsyncall, self.clock, others), "transform sync")
 
+            # realtime mode: 1 s steps locked to the wall clock (gridlabd exec_start())
+            realtime = realtime or bool(globs.getvalue("run_realtime")) or self.clock >= enter
+            if realtime and self._step != self.clock:
+                self._step, self._hard = self.clock + 1, True
+
             # commit and clock update, or iterate
             if self._step != self.clock:
                 self._commit(names)
@@ -952,6 +1003,23 @@ class Runner: # pylint: disable=too-many-instance-attributes
                 counter -= 1
                 if counter == 0:
                     raise _Failure(exitcodes.RUNERR, f"convergence iteration limit reached at {self._simtime()}")
+
+    def _realtime_wait(self, step:int) -> int|None:
+        """Wait for the wall clock to reach the next realtime step and
+        return it (the second after the later of `step - 1` and the wall
+        clock), or `None` when `stop()` ended the wait"""
+        globs = self.model.globals
+        now = time.time()
+        target = max(step, int(now) + 1)
+        if target > step:
+            self._verbose(f"realtime mode skipping {target - step} second(s) to catch up")
+        delay = target - now
+        metric = min(max(delay, 0.0), 1.0) if target == step else 0.0
+        previous = globs.getvalue("realtime_metric") or 0.0
+        globs.set("realtime_metric", previous * REALTIME_DECAY + metric * (1 - REALTIME_DECAY))
+        if delay > 0 and _realtime_sleep(self._stop, delay):
+            return None
+        return target
 
     def _commit(self, names:list[str]) -> None:
         """Commit the time step (gridlabd `commit_all()`): object results
