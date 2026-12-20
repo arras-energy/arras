@@ -974,9 +974,20 @@ function renderChrome() {
 // solver. The solvers the active module exports come first, each a submenu
 // named for the solver without its leading "Run " (Arras PyPower's Run PF ▾
 // and Run OPF ▾ are PF ▸ and OPF ▸), or an item when it has no items; then
-// the QSTS label with Timeseries and Realtime, which run the project's active
-// model (qstsStart()), and Stop while a QSTS run is running.
+// the QSTS ▸ submenu with Timeseries and Realtime, which run the project's
+// active model (qstsStart()), and Stop while a QSTS run is running.
 const solverLabel = (s) => s.title.replace(/^Run\s+/i, "") || s.title;
+
+// A submenu of Run ▾: its label, ● while busy (else ▸), and its items, which
+// open to the right on hover or on a click of the label
+function runSubmenu(id, label, items, { off = false, busy = false, tooltip = null } = {}) {
+  return h("div", { class: "submenu" + (off ? " disabled" : ""), title: tooltip },
+    h("button", { role: "menuitem", "aria-haspopup": "menu", disabled: off,
+      onclick: (e) => { e.stopPropagation(); const d = document.getElementById(id); const open = d.classList.contains("open");
+        $$(".dropdown.sub.open").forEach(x => x.classList.remove("open")); if (!open) d.classList.add("open"); } },
+      label, h("span", { class: "desc" + (busy ? " busy" : "") }, busy ? "●" : "▸")),
+    h("div", { id, class: "dropdown sub", role: "menu", "aria-label": label }, items));
+}
 
 function renderSolvers(f) {
   const box = $("#solvers");
@@ -1000,26 +1011,21 @@ function renderSolvers(f) {
       items.push(h("button", { role: "menuitem", disabled: !!it.disabled, title: it.tooltip || null,
         onclick: () => { closeMenus(); solveStarted(f, `${s.title} · ${it.title}`); post(f, { type: "solve", solver: s.id, item: it.id }); } }, it.title));
     }
-    return h("div", { class: "submenu" + (off ? " disabled" : ""), title: s.tooltip || null },
-      h("button", { role: "menuitem", "aria-haspopup": "menu", disabled: off,
-        onclick: (e) => { e.stopPropagation(); const d = document.getElementById(id); const open = d.classList.contains("open");
-          $$(".dropdown.sub.open").forEach(x => x.classList.remove("open")); if (!open) d.classList.add("open"); } },
-        label, h("span", { class: "desc" }, s.busy ? "●" : "▸")),
-      h("div", { id, class: "dropdown sub", role: "menu", "aria-label": label }, items));
+    return runSubmenu(id, label, items, { off, busy: !!s.busy, tooltip: s.tooltip || null });
   });
-  const qsts = [h("div", { class: "sep", title: "Quasi-steady time series of the project's active model" }, "QSTS"),
-    h("button", { role: "menuitem", disabled: qstsBusy, title: QSTS_TIPS.timeseries,
+  const qstsItems = [h("button", { role: "menuitem", disabled: qstsBusy, title: QSTS_TIPS.timeseries,
       onclick: () => { closeMenus(); guarded(() => qstsStart("timeseries")); } }, "Timeseries"),
     h("button", { role: "menuitem", disabled: qstsBusy, title: QSTS_TIPS.realtime,
       onclick: () => { closeMenus(); guarded(() => qstsStart("realtime")); } }, "Realtime")];
-  if (qstsBusy) qsts.push(h("button", { role: "menuitem", class: "stop", title: `Stop the ${run.mode} run at its next time step`,
+  if (qstsBusy) qstsItems.push(h("button", { role: "menuitem", class: "stop", title: `Stop the ${run.mode} run at its next time step`,
     onclick: () => { closeMenus(); guarded(qstsStop); } }, "Stop", h("span", { class: "desc" }, run.mode)));
   box.replaceChildren(h("div", { class: "menu" },
     h("button", { id: "run-btn", class: "primary" + (busy ? " solving" : ""), "data-menu": "run-menu",
       title: "Run a solver of the active module, or a time series of the active model" },
       "Run ", h("span", { class: "caret" }, busy ? "●" : "▾")),
     h("div", { id: "run-menu", class: "dropdown run", role: "menu", "aria-label": "Run" },
-      entries, entries.length ? h("div", { class: "sep-line" }) : null, qsts)));
+      entries, runSubmenu("solver-menu-qsts", "QSTS", qstsItems,
+        { busy: qstsBusy, tooltip: "Quasi-steady time series of the project's active model" }))));
 }
 
 // ---- QSTS runs (Run ▾ › QSTS, decision 16.35) --------------------------------------

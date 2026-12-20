@@ -124,8 +124,8 @@ The page follows `UIDESIGN.md` (decisions 16.14 to 16.22):
   - *Run ▾* (decision 16.35) holds the solvers that the active module
     editor exports, each a submenu named for the solver without a
     leading "Run " (Arras PyPower's *Run PF* and *Run OPF* are *PF ▸* and
-    *OPF ▸*), or an item when the solver has no items; then the *QSTS*
-    label with *Timeseries*, which runs the time series of the project's
+    *OPF ▸*), or an item when the solver has no items; then the *QSTS ▸*
+    submenu with *Timeseries*, which runs the time series of the project's
     active model from `starttime` to `stoptime` with dynamic time steps,
     and *Realtime*, which runs it from now with 1 s time steps locked to
     the wall clock (`run_realtime`), until `stoptime` or *Stop*. A QSTS
