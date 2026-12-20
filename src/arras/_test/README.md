@@ -497,7 +497,11 @@ Tests of the QSTS runs of the page (`arras.editor._qsts`, decision 16.35;
 file), a realtime run locked to the wall clock and stopped with
 `/qsts/stop`, a second run refused while one runs, a failed run, the
 errors (no model, unknown mode, unknown project), a deleted project
-stopping its run, and the run process's protocol lines. Each run is a
+stopping its run, the run process's protocol lines, the conversion of a
+model in another format to `runs/STEM.glm` (written when missing or
+older than the model, kept otherwise; an unreadable model fails with
+`LDERR`), and a PYPOWER `.py` case project (skipped when `arras-pypower`
+is not installed). Each run is a
 separate Python process; the tests take a few seconds.
 
 	pytest src/arras/_test/test_editor_qsts.py

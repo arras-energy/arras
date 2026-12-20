@@ -15,9 +15,16 @@ The page's *Run ▾ › QSTS* items run the active model of a project with
 
 Each run is a separate process (decision 16.12),
 `python -m arras.editor._qsts --mode MODE --output FILE MODEL`, started in
-the model's folder. It writes the runner's progress as protocol lines
+the model's folder. A model that is not a `.glm` or `.json` file (a
+PYPOWER `.py` case, a PSS/E `.raw` file, or another format that
+`arras.model.Model` reads) is converted first to the GLM file
+`STEM.glm` in the folder of `FILE` (`convert()`): the file is written
+when it is missing or older than the model, and kept otherwise, so it
+follows the model's edits; the run reads it. It writes the runner's progress as protocol lines
 (`MARKER` then JSON) on its standard output: one per progress callback
-(`stage` `init`, `step`, or `done`, with `timestamp`, `clock`, `percent`,
+(`stage` `convert` when the model is converted, with `runfile`, the GLM
+file run, and `converted`, whether it was written; then `stage` `init`,
+`step`, or `done`, with `timestamp`, `clock`, `percent`,
 `steps`, `metric`, `stdout`, and `stderr`, the lines added since the
 previous one), then one `end` line with `returncode`, `stopped`, and
 `steps`. Other lines (a handler's `print`) are output lines. `SIGTERM`
@@ -42,6 +49,9 @@ import subprocess
 
 MARKER = "##arras-qsts## "
 """Prefix of the protocol lines a run process writes"""
+
+RUN_FORMATS = ("glm", "json")
+"""Model file extensions that a run reads as they are; others are converted (`convert()`)"""
 
 MODES = {
     "timeseries": [],
@@ -86,7 +96,7 @@ class QstsRuns:
             run = {"project": project, "mode": mode, "model": os.path.basename(path),
                 "output": os.path.basename(output), "status": "running", "started": _now(), "ended": None,
                 "stage": None, "clock": None, "timestamp": None, "percent": None, "steps": 0,
-                "metric": None, "returncode": None, "stop": False, "stdout": [], "stderr": [],
+                "metric": None, "returncode": None, "stop": False, "stdout": [], "stderr": [], "runfile": None,
                 "pid": proc.pid, "id": f"{proc.pid}-{time.time():.0f}"}
             self._runs[project] = run
             self._procs[project] = proc
@@ -125,7 +135,7 @@ class QstsRuns:
     def _update(self, run:dict, msg:dict) -> None:
         self._add(run, "stdout", [str(x) for x in msg.get("stdout") or []])
         self._add(run, "stderr", [str(x) for x in msg.get("stderr") or []])
-        for key in ("stage", "clock", "timestamp", "percent", "steps", "metric"):
+        for key in ("stage", "clock", "timestamp", "percent", "steps", "metric", "runfile"):
             if key in msg:
                 run[key] = msg[key]
         if msg.get("stage") == "end":
@@ -192,12 +202,54 @@ def _send(out, msg:dict) -> None:
     out.write(MARKER + json.dumps(msg) + "\n")
     out.flush()
 
+def convert(path:str, folder:str) -> tuple[str, bool]:
+    """@private The GLM file that runs model `path`: `path` itself when it is
+    a `.glm` or `.json` file, else `folder/STEM.glm`, written from `path`
+    with `arras.model.Model` when it is missing or older than `path`;
+    returns the file and whether it was written"""
+    # pylint: disable=import-outside-toplevel
+    from arras.model import Model
+    if os.path.splitext(path)[1][1:].lower() in RUN_FORMATS:
+        return path, False
+    target = os.path.join(folder, os.path.splitext(os.path.basename(path))[0] + ".glm")
+    if os.path.isfile(target) and os.path.getmtime(target) >= os.path.getmtime(path):
+        return target, False
+    os.makedirs(folder, exist_ok=True)
+    temp = target + ".tmp.glm"
+    try:
+        Model(path).write(temp)
+        os.replace(temp, target)
+    finally:
+        if os.path.exists(temp):
+            os.remove(temp)
+    return target, True
+
 def run_model(mode:str, output:str, path:str, out=None) -> int:
     """@private Run model `path` in `mode`, writing the model to `output`
-    and the progress to `out` (default `sys.stdout`); returns the exit code"""
+    and the progress to `out` (default `sys.stdout`); returns the exit code
+
+    A model that is not a `.glm` or `.json` file is converted first
+    (`convert()`, into the folder of `output`); a model that cannot be
+    converted ends the run with `arras.exitcodes.LDERR`.
+    """
     # pylint: disable=import-outside-toplevel
     from arras.runner import Runner
+    from arras import exitcodes
     out = out or sys.stdout
+    if os.path.splitext(path)[1][1:].lower() not in RUN_FORMATS:
+        name = os.path.basename(path)
+        try:
+            runfile, written = convert(path, os.path.dirname(os.path.abspath(output)))
+        except Exception as err: # pylint: disable=broad-exception-caught
+            # converters raise many types; any of them means the model cannot be run
+            _send(out, {"stage": "convert", "runfile": None, "converted": False, "stdout": [],
+                "stderr": [f"ERROR [INIT]: cannot convert {name} to GLM to run it: {err}"]})
+            _send(out, {"stage": "end", "returncode": exitcodes.LDERR, "stopped": False, "steps": 0})
+            return exitcodes.LDERR
+        rel = os.path.basename(runfile)
+        _send(out, {"stage": "convert", "runfile": rel, "converted": written, "stderr": [],
+            "stdout": [f"{'converted' if written else 'using'} {name} as {rel} (in the folder of the output)"]})
+        path = runfile
     seen: dict[str, Runner] = {}
     def progress(stage, timestamp, percent, stdout, stderr):
         runner = Runner.current() or seen.get("runner") # the done call runs after the run's context

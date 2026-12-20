@@ -104,8 +104,10 @@ All `POST` requests must carry the header `X-Arras: 1` and a JSON body
   - `POST /api/projects/<name>/text/check`: `{"folder", "file"}` -> `{"ok",
     "objects", "modules", "problems", "error"}` (`arras.editor._check`)
   - `POST /api/projects/<name>/qsts`: `{"mode"}` -> `{"run"}`: start a
-    quasi-steady time series run of the project's active model (`.glm` or
-    `.json`) in a separate process (decisions 16.12, 16.35): `mode`
+    quasi-steady time series run of the project's active model in a
+    separate process (decisions 16.12, 16.35); a model in another format
+    (e.g. a PYPOWER `.py` case) is converted to `runs/STEM.glm`, written
+    when it is missing or older than the model, and that file is run: `mode`
     `timeseries` runs from `starttime` to `stoptime` with dynamic time
     steps, `realtime` runs from now with 1 s steps locked to the wall
     clock (`-D run_realtime=TRUE`); the model is written to
@@ -115,6 +117,7 @@ All `POST` requests must carry the header `X-Arras: 1` and a JSON body
     last run, or `null`: `mode`, `model`, `output`, `status` (`running`,
     `done`, `fail`, or `stopped`), `started`, `ended`, `stage`, `clock`,
     `timestamp`, `percent`, `steps`, `metric` (`realtime_metric`),
+    `runfile` (the converted GLM file in `runs/`, or `null`),
     `returncode`, `stdout` and `stderr` (the newest lines)
   - `POST /api/projects/<name>/qsts/stop` -> `{"stopped", "run"}`: stop
     the project's run at its next time step (`stopped` is `false` when no
@@ -993,17 +996,17 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
 
     @app.post("/api/projects/<name>/qsts")
     def qsts_start(name):
-        from arras.main import MODEL_FORMATS # pylint: disable=import-outside-toplevel
         from arras.model import Model # pylint: disable=import-outside-toplevel
         project = workspace().get(name)
         mode = str(body().get("mode") or "")
         if mode not in QSTS_MODES:
             raise ProjectError(f"unknown QSTS mode '{mode}' (modes: {', '.join(QSTS_MODES)})")
-        model = project.active_model(MODEL_FORMATS)
-        if model is None or os.path.splitext(model)[1][1:].lower() not in MODEL_FORMATS:
-            raise ProjectError(f"project '{name}' has no .glm or .json model to run"
-                + (f" (its active model is '{model}')" if model else ""))
+        model = active_model(project)
+        if model is None:
+            raise ProjectError(f"project '{name}' has no model to run")
         path = project.resolve("models", model)
+        if not os.path.isfile(path):
+            raise ProjectError(f"'models/{model}' not found")
         output = project.resolve("runs", f"{os.path.splitext(model)[0]}_{mode}.json")
         os.makedirs(os.path.dirname(output), exist_ok=True)
         env = dict(os.environ)

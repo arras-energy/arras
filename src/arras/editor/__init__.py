@@ -125,7 +125,9 @@ The page follows `UIDESIGN.md` (decisions 16.14 to 16.22):
     and *Realtime*, which runs it from now with 1 s time steps locked to
     the wall clock (`run_realtime`), until `stoptime` or *Stop*. A QSTS
     run is a separate process of the page server (`POST
-    /api/projects/<name>/qsts`); the top bar shows its clock and
+    /api/projects/<name>/qsts`); an active model that is not a `.glm` or
+    `.json` file (e.g. a PYPOWER `.py` case) is converted to
+    `runs/STEM.glm`, again whenever the model is newer, and that file is run; the top bar shows its clock and
     progress, *Results* its state and output lines, *Issues* its error
     and warning lines, and the model is written to
     `runs/MODEL_MODE.json` when it ends. The page asks to save unsaved

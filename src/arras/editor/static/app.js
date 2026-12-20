@@ -1130,7 +1130,10 @@ function qstsResults() {
     h("h2", { class: "res-title" }, `QSTS ${run.mode}`, h("span", { class: `status ${cls}` }, status),
       run.status === "running" ? h("button", { class: "stop", onclick: () => guarded(qstsStop), title: "Stop the run at its next time step" }, "Stop") : null),
     h("div", { class: "cards" }, cards.map(([k, v, c]) => h("div", { class: "card stat" }, h("div", { class: "k" }, k), h("div", { class: `v ${c || ""}` }, v)))),
-    h("p", { class: "hint" }, `Model models/${run.model}, started ${when(run.started)}`, run.ended ? `, ended ${when(run.ended)}` : "",
+    h("p", { class: "hint" }, `Model models/${run.model}`,
+      run.runfile ? [" (run as ", h("a", { href: projectApi(`/file/runs/${enc(run.runfile)}`), download: run.runfile }, `runs/${run.runfile}`),
+        ", the GLM file the run keeps converted from it)"] : "",
+      `, started ${when(run.started)}`, run.ended ? `, ended ${when(run.ended)}` : "",
       run.status !== "running" ? [". Output: ", h("a", { href: projectApi(`/file/runs/${enc(run.output)}`), download: run.output }, `runs/${run.output}`)] : ""),
     h("details", { open: run.status === "fail" }, h("summary", {}, `Simulation output (${log.length} line(s))`),
       h("pre", { class: "log" }, log.length ? log.join("\n") : "(no output)")));

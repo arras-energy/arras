@@ -11,6 +11,7 @@ import pytest
 from arras.editor.server import create_app
 from arras.editor.servers import EditorServers
 from arras.editor import _qsts
+from arras import exitcodes
 
 HEADERS = {"X-Arras": "1"}
 
@@ -103,7 +104,7 @@ def test_failed_run(client, post):
 def test_errors(post):
     post("/api/projects/new", {"name": "p1"})
     status, data = post("/api/projects/p1/qsts", {"mode": "timeseries"})
-    assert status == 400 and "no .glm or .json model" in data["error"]
+    assert status == 400 and "no model to run" in data["error"]
     project(post, "p2")
     status, data = post("/api/projects/p2/qsts", {"mode": "fast"})
     assert status == 400 and "unknown QSTS mode 'fast'" in data["error"]
@@ -134,3 +135,63 @@ def test_run_process_protocol(tmp_path):
 def test_unknown_mode():
     with pytest.raises(ValueError, match="unknown QSTS mode"):
         _qsts.QstsRuns().start("p", "/tmp/m.glm", "fast", "/tmp/o.json")
+
+class FakeModel:
+    """Stand-in for `arras.model.Model` in `convert()`: writes a GLM file and counts reads"""
+    reads = []
+    def __init__(self, path):
+        FakeModel.reads.append(path)
+        with open(path, encoding="utf-8") as fh:
+            if "bad" in fh.read():
+                raise ValueError("unreadable case")
+    def write(self, path):
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(MODEL.replace('on_sync "python:qsts_handlers.hourly";', ""))
+
+def test_convert(tmp_path, monkeypatch):
+    """A model that is not .glm or .json is converted to runs/STEM.glm, again only when it changes (#157)"""
+    import arras.model # pylint: disable=import-outside-toplevel
+    monkeypatch.setattr(arras.model, "Model", FakeModel)
+    FakeModel.reads.clear()
+    case, runs = tmp_path / "case.py", tmp_path / "runs"
+    case.write_text("ppc = {}\n", encoding="utf-8")
+    glm = tmp_path / "m.glm"
+    glm.write_text(MODEL, encoding="utf-8")
+    assert _qsts.convert(str(glm), str(runs)) == (str(glm), False)
+    assert _qsts.convert(str(case), str(runs)) == (str(runs / "case.glm"), True)
+    assert _qsts.convert(str(case), str(runs)) == (str(runs / "case.glm"), False)  # up to date: kept
+    assert len(FakeModel.reads) == 1
+    os.utime(case, (time.time() + 10, time.time() + 10))  # the model was edited
+    assert _qsts.convert(str(case), str(runs)) == (str(runs / "case.glm"), True)
+    assert len(FakeModel.reads) == 2 and sorted(os.listdir(runs)) == ["case.glm"]
+    os.utime(runs / "case.glm", (time.time() + 15, time.time() + 15))  # written after the edit
+    # the run converts, then runs the GLM file
+    monkeypatch.undo()
+    out = io.StringIO()
+    assert _qsts.run_model("timeseries", str(runs / "case_timeseries.json"), str(case), out=out) == 0
+    msgs = [json.loads(x[len(_qsts.MARKER):]) for x in out.getvalue().splitlines()]
+    assert msgs[0]["stage"] == "convert" and msgs[0]["runfile"] == "case.glm" and msgs[0]["converted"] is False
+    assert msgs[-1]["returncode"] == 0
+    # a model that cannot be read fails the run with LDERR
+    case.write_text("bad\n", encoding="utf-8")
+    os.utime(case, (time.time() + 20, time.time() + 20))
+    out = io.StringIO()
+    assert _qsts.run_model("timeseries", str(runs / "x.json"), str(case), out=out) == exitcodes.LDERR
+    msgs = [json.loads(x[len(_qsts.MARKER):]) for x in out.getvalue().splitlines()]
+    assert "cannot convert case.py" in msgs[0]["stderr"][0] and msgs[-1]["returncode"] == exitcodes.LDERR
+
+def test_pypower_case(client, post):
+    """A project whose active model is a PYPOWER case runs through runs/STEM.glm (#157)"""
+    pytest.importorskip("pypower")
+    import pypower.editor # pylint: disable=import-outside-toplevel
+    cases = os.path.join(os.path.dirname(pypower.editor.__file__), "cases")
+    post("/api/projects/new", {"name": "p1"})
+    with open(os.path.join(cases, "case14.py"), encoding="utf-8") as fh:
+        text = fh.read()
+    assert post("/api/projects/p1/text/save", {"folder": "models", "file": "case14.py", "text": text})[0] == 200
+    assert post("/api/projects/p1/active", {"model": "case14.py"})[0] == 200
+    assert post("/api/projects/p1/qsts", {"mode": "timeseries"})[0] == 200
+    run = wait_for(client, "p1", lambda r: r["status"] != "running", timeout=120)
+    assert run["status"] == "done" and run["runfile"] == "case14.glm" and run["output"] == "case14_timeseries.json"
+    files = [x["name"] for x in client.get("/api/projects/p1").get_json()["folders"]["runs"]]
+    assert files == ["case14.glm", "case14_timeseries.json"]
