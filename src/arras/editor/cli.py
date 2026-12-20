@@ -54,7 +54,9 @@ browser when the server answers (`arras.editor.container`, decision
 
 While the server runs, the terminal takes commands (decision 16.34,
 `arras.editor.console`): `open` opens the page again, `close` closes the
-open pages, `save [NAME]` saves the open project (as project `NAME`), and
+open pages, `save [NAME]` saves the open project (as project `NAME`),
+`shell [ARGS ...]` opens a shell, or runs `ARGS` in it, in the server's
+environment and projects folder (decision 16.36), and
 `quit [--force|--save]` stops the server; Ctrl-C must be pressed twice.
 `--no-input`, or a standard input or output that is not a terminal (a
 service, a container), turns them off: a single Ctrl-C stops the server.
@@ -304,7 +306,7 @@ def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|Non
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     try:
         if console:
-            run_console(server, Console(commands, url))
+            run_console(server, Console(commands, url, root=app.config['WORKSPACE'].root))
         else:
             server.serve_forever()
     except KeyboardInterrupt:

@@ -85,7 +85,7 @@ Terminal commands
 -----------------
 
 While the server runs in a terminal, the terminal takes commands
-(decision 16.34, `arras.editor.console`):
+(decisions 16.34, 16.36, `arras.editor.console`):
 
   - `open`: open the page in a browser again
   - `close`: close the open pages (asks first when a module editor has
@@ -96,6 +96,11 @@ While the server runs in a terminal, the terminal takes commands
   - `quit`: stop the server (asks first when a module editor has unsaved
     changes); `quit --force` stops it without asking, `quit --save` saves
     every open project first
+  - `shell`: open an interactive shell in the server's environment, in
+    the projects folder; exiting it returns to the commands, and the
+    shell gets every line typed and Ctrl-C meanwhile
+  - `shell ARGS ...`: run the rest of the line as a shell command line in
+    the server's environment, in the projects folder
   - `help`: list the commands
 
 Ctrl-C must be pressed twice to stop the server without saving. With
