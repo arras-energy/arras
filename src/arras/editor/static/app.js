@@ -989,13 +989,21 @@ function runSubmenu(id, label, items, { off = false, busy = false, tooltip = nul
     h("div", { id, class: "dropdown sub", role: "menu", "aria-label": label }, items));
 }
 
+// What Run ▾ shows, so that the top bar's frequent renders (a QSTS run's
+// state every second) rebuild it only when it changes and leave it open
+let solversShown = null;
+
 function renderSolvers(f) {
   const box = $("#solvers");
-  if (!S.project) { box.replaceChildren(); return; }
+  if (!S.project) { box.replaceChildren(); solversShown = null; return; }
   const solvers = (f && f.ui && f.ui.solvers) || [];
   const run = S.qsts && S.qsts.project === S.project.name ? S.qsts.run : null;
   const qstsBusy = !!(run && run.status === "running");
   const busy = qstsBusy || solvers.some(s => s.busy);
+  const shown = JSON.stringify([S.project.name, f ? f.key : null, solvers, qstsBusy, qstsBusy ? run.mode : null]);
+  if (shown === solversShown && box.firstChild) return;
+  solversShown = shown;
+  const open = $$("#solvers .dropdown.open").map(d => d.id);  // kept open across a rebuild
   const entries = solvers.map(s => {
     const label = solverLabel(s), off = !!s.disabled || !!s.busy;
     if (!s.items) {
@@ -1026,6 +1034,7 @@ function renderSolvers(f) {
     h("div", { id: "run-menu", class: "dropdown run", role: "menu", "aria-label": "Run" },
       entries, runSubmenu("solver-menu-qsts", "QSTS", qstsItems,
         { busy: qstsBusy, tooltip: "Quasi-steady time series of the project's active model" }))));
+  for (const id of open) { const d = document.getElementById(id); if (d) d.classList.add("open"); }
 }
 
 // ---- QSTS runs (Run ▾ › QSTS, decision 16.35) --------------------------------------
