@@ -1602,7 +1602,9 @@ function globalsGroup() {
   const locked = !!info.warning;  // arras.model cannot read the model: defaults, read-only
   return [...head,
     locked ? h("div", { class: "err globals-warning" }, `models/${p.model}: ${info.warning}`) :
-    h("div", { class: "hint" }, p.model ? `Values in models/${p.model}. Applying rewrites the model file with arras.model (comments and macros are not kept) and restarts the module editors.` : "Default values: the project has no model yet."),
+    h("div", { class: "hint" }, !p.model ? "Default values: the project has no model yet."
+      : info.runfile ? `Values in runs/${info.runfile}, the GLM file that QSTS runs, converted from models/${p.model}. Applied values are also kept in the project, and set again whenever the file is converted anew after the model changes; models/${p.model} itself is not changed.`
+      : `Values in models/${p.model}. Applying rewrites the model file with arras.model (comments and macros are not kept) and restarts the module editors.`),
     filter,
     h("table", { class: "globals" },
       h("thead", {}, h("tr", {}, h("th", {}, "Global"), h("th", {}, "Value"), h("th", {}, "Unit"), h("th", {}, "Description"))),

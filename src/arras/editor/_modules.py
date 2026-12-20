@@ -60,6 +60,29 @@ def info(path:str|None, module:str) -> dict:
     units = sorted({str(p.unit) for c in classes for p in c.properties() if p.unit}, key=str.lower)
     return {"globals": found, "units": units, "classes": [c.name for c in classes], "warning": warning, "error": None}
 
+def apply_values(model, module:str, values:dict) -> str|None:
+    """@private Set globals `MODULE::NAME` of `model` (loading `module` when
+    the model does not use it); returns an error message, or `None`"""
+    # pylint: disable=import-outside-toplevel
+    from arras.exceptions import ArrasException
+    if module != CORE and module not in model.modules:
+        try:
+            model.load_module(module)
+        except (ArrasException, OSError) as err:
+            return f"cannot load module '{module}': {err}"
+    for name, value in values.items():
+        full = name if module == CORE else f"{module}::{name}"
+        var = model.globals.find(full) if "::" not in name else None
+        if var is None or var.name != full:
+            return f"'{name}' is not a global of " + ("arras" if module == CORE else f"module '{module}'")
+        if var.access not in ("PUBLIC", "REFERENCE"):
+            return f"global '{full}' cannot be changed ({var.access.lower()})"
+        try:
+            model.globals.set(full, value)
+        except (ArrasException, ValueError, TypeError) as err:
+            return f"'{full}' cannot be set to '{value}': {err}"
+    return None
+
 def set_globals(path:str, module:str, values:dict) -> dict:
     """@private Set globals `MODULE::NAME` of the model at `path` and write it"""
     # pylint: disable=import-outside-toplevel
@@ -68,17 +91,9 @@ def set_globals(path:str, module:str, values:dict) -> dict:
         model = _model(path, module)
     except (ArrasException, OSError) as err:
         return {"error": f"cannot read '{path}': {err}"}
-    for name, value in values.items():
-        full = name if module == CORE else f"{module}::{name}"
-        var = model.globals.find(full) if "::" not in name else None
-        if var is None or var.name != full:
-            return {"error": f"'{name}' is not a global of " + ("arras" if module == CORE else f"module '{module}'")}
-        if var.access not in ("PUBLIC", "REFERENCE"):
-            return {"error": f"global '{full}' cannot be changed ({var.access.lower()})"}
-        try:
-            model.globals.set(full, value)
-        except (ArrasException, ValueError, TypeError) as err:
-            return {"error": f"'{full}' cannot be set to '{value}': {err}"}
+    error = apply_values(model, module, values)
+    if error:
+        return {"error": error}
     try:
         model.write(path)
     except (ArrasException, OSError) as err:

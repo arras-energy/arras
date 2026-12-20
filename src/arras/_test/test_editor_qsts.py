@@ -195,3 +195,66 @@ def test_pypower_case(client, post):
     assert run["status"] == "done" and run["runfile"] == "case14.glm" and run["output"] == "case14_timeseries.json"
     files = [x["name"] for x in client.get("/api/projects/p1").get_json()["folders"]["runs"]]
     assert files == ["case14.glm", "case14_timeseries.json"]
+
+def test_convert_overrides(tmp_path, monkeypatch):
+    """The globals set for a model are applied whenever it is converted (#157)"""
+    import arras.model # pylint: disable=import-outside-toplevel
+    real = arras.model.Model
+    glm = tmp_path / "base.glm"
+    glm.write_text(MODEL.replace('on_sync "python:qsts_handlers.hourly";', ""), encoding="utf-8")
+    monkeypatch.setattr(arras.model, "Model", lambda path=None: real(str(glm)) if path else real())
+    case, runs = tmp_path / "case.xyz", tmp_path / "runs"
+    case.write_text("x\n", encoding="utf-8")
+    sets = {"arras": {"starttime": "2020-08-01 00:00:00 UTC", "stoptime": "2020-08-01 02:00:00 UTC"}}
+    target, written = _qsts.convert(str(case), str(runs), sets)
+    assert written and target == str(runs / "case.glm")
+    monkeypatch.undo()
+    model = real(target)
+    assert model.globals.get("starttime") == "2020-08-01 00:00:00 UTC"
+    assert model.globals.get("stoptime") == "2020-08-01 02:00:00 UTC"
+    with pytest.raises(ValueError, match="'nothing' is not a global of arras"):
+        os.utime(case, (time.time() + 10, time.time() + 10))
+        monkeypatch.setattr(arras.model, "Model", lambda path=None: real(str(glm)) if path else real())
+        _qsts.convert(str(case), str(runs), {"arras": {"nothing": "1"}})
+
+def test_pypower_case_globals(app, client, post):
+    """The Settings globals of a PYPOWER case are those of runs/STEM.glm; changes go there and into
+    the record, and survive a new conversion after the model changes (#157)"""
+    pytest.importorskip("pypower")
+    import pypower.editor # pylint: disable=import-outside-toplevel
+    cases = os.path.join(os.path.dirname(pypower.editor.__file__), "cases")
+    post("/api/projects/new", {"name": "p1"})
+    with open(os.path.join(cases, "case14.py"), encoding="utf-8") as fh:
+        text = fh.read()
+    post("/api/projects/p1/text/save", {"folder": "models", "file": "case14.py", "text": text})
+    post("/api/projects/p1/active", {"model": "case14.py"})
+    data = client.get("/api/projects/p1/globals?module=arras").get_json()
+    assert data["runfile"] == "case14.glm"
+    assert {g["name"]: g["value"] for g in data["globals"]}["starttime"] == "2000-01-01 00:00:00 UTC"
+    status, data = post("/api/projects/p1/globals", {"module": "arras",
+        "values": {"starttime": "2020-08-01 00:00:00 UTC", "stoptime": "2020-08-01 03:00:00 UTC"}})
+    assert status == 200, data
+    assert {g["name"]: g["value"] for g in data["globals"]}["stoptime"] == "2020-08-01 03:00:00 UTC"
+    status, data = post("/api/projects/p1/globals", {"module": "pypower", "values": {"maximum_timestep": "3600"}})
+    assert status == 200, data
+    record = client.get("/api/projects/p1").get_json()
+    root = app.config["WORKSPACE"].root
+    with open(os.path.join(root, "p1", "arras-project.json"), encoding="utf-8") as fh:
+        kept = json.load(fh)["globals"]["case14.py"]
+    assert kept["arras"]["starttime"] == "2020-08-01 00:00:00 UTC" and kept["pypower"]["maximum_timestep"] == "3600"
+    assert record["name"] == "p1"
+    # the model is edited (saved later than the GLM): a new conversion keeps the settings
+    later = time.time() + 5
+    os.utime(os.path.join(root, "p1", "models", "case14.py"), (later, later))
+    data = client.get("/api/projects/p1/globals?module=arras").get_json()
+    assert {g["name"]: g["value"] for g in data["globals"]}["stoptime"] == "2020-08-01 03:00:00 UTC"
+    # the run follows them: hourly steps from starttime to stoptime
+    assert post("/api/projects/p1/qsts", {"mode": "timeseries"})[0] == 200
+    run = wait_for(client, "p1", lambda r: r["status"] != "running", timeout=120)
+    assert run["status"] == "done", run["stderr"][-5:]
+    assert run["clock"] == "2020-08-01 03:00:00 UTC" and run["steps"] == 4
+    # a refused value changes neither the file nor the record
+    status, data = post("/api/projects/p1/globals", {"module": "arras", "values": {"nothing": "1"}})
+    assert status == 400
+    with open(os.path.join(root, "p1", "arras-project.json"), encoding="utf-8") as fh:
+        assert "nothing" not in json.load(fh)["globals"]["case14.py"]["arras"]

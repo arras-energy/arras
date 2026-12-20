@@ -500,8 +500,10 @@ errors (no model, unknown mode, unknown project), a deleted project
 stopping its run, the run process's protocol lines, the conversion of a
 model in another format to `runs/STEM.glm` (written when missing or
 older than the model, kept otherwise; an unreadable model fails with
-`LDERR`), and a PYPOWER `.py` case project (skipped when `arras-pypower`
-is not installed). Each run is a
+`LDERR`), the recorded globals applied by every conversion, and a PYPOWER
+`.py` case project: its run, and its *Settings* globals read from and
+written to `runs/STEM.glm` and the record, kept after the model changes
+and used by the run (skipped when `arras-pypower` is not installed). Each run is a
 separate Python process; the tests take a few seconds.
 
 	pytest src/arras/_test/test_editor_qsts.py

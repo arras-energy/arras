@@ -20,7 +20,10 @@ PYPOWER `.py` case, a PSS/E `.raw` file, or another format that
 `arras.model.Model` reads) is converted first to the GLM file
 `STEM.glm` in the folder of `FILE` (`convert()`): the file is written
 when it is missing or older than the model, and kept otherwise, so it
-follows the model's edits; the run reads it. It writes the runner's progress as protocol lines
+follows the model's edits; the run reads it. The globals set for the
+model on the page's *Settings* tab (the project record's `globals`,
+passed with `--globals JSON`) are applied each time the file is written,
+so they are kept when the model changes. It writes the runner's progress as protocol lines
 (`MARKER` then JSON) on its standard output: one per progress callback
 (`stage` `convert` when the model is converted, with `runfile`, the GLM
 file run, and `converted`, whether it was written; then `stage` `init`,
@@ -76,7 +79,7 @@ class QstsRuns:
         self._procs: dict[str, subprocess.Popen] = {}
         self._lock = threading.Lock()
 
-    def start(self, project:str, path:str, mode:str, output:str, env:dict|None=None) -> dict:
+    def start(self, project:str, path:str, mode:str, output:str, env:dict|None=None, overrides:dict|None=None) -> dict: # pylint: disable=too-many-arguments,too-many-positional-arguments
         """Start a run of model `path` in `mode` for `project`, writing the
         model to `output` when it ends; returns the run (`status()`)
 
@@ -89,7 +92,8 @@ class QstsRuns:
             old = self._runs.get(project)
             if old and old["status"] == "running":
                 raise ValueError(f"a {old['mode']} run of project '{project}' is running: stop it first")
-            command = [sys.executable, "-m", "arras.editor._qsts", "--mode", mode, "--output", output, path]
+            command = [sys.executable, "-m", "arras.editor._qsts", "--mode", mode, "--output", output,
+                "--globals", json.dumps(overrides or {}), path]
             proc = subprocess.Popen(command, cwd=os.path.dirname(path), env=env, # pylint: disable=consider-using-with
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, encoding="utf-8", errors="replace", bufsize=1)
@@ -202,29 +206,44 @@ def _send(out, msg:dict) -> None:
     out.write(MARKER + json.dumps(msg) + "\n")
     out.flush()
 
-def convert(path:str, folder:str) -> tuple[str, bool]:
-    """@private The GLM file that runs model `path`: `path` itself when it is
-    a `.glm` or `.json` file, else `folder/STEM.glm`, written from `path`
-    with `arras.model.Model` when it is missing or older than `path`;
-    returns the file and whether it was written"""
+def runfile(path:str, folder:str) -> str:
+    """@private The GLM file that a run of model `path` reads: `path` itself
+    when it is a `.glm` or `.json` file, else `folder/STEM.glm`"""
+    if os.path.splitext(path)[1][1:].lower() in RUN_FORMATS:
+        return path
+    return os.path.join(folder, os.path.splitext(os.path.basename(path))[0] + ".glm")
+
+def convert(path:str, folder:str, overrides:dict|None=None) -> tuple[str, bool]:
+    """@private The GLM file that runs model `path` (`runfile()`): for a model
+    that is not a `.glm` or `.json` file, `folder/STEM.glm` is written from
+    `path` with `arras.model.Model` when it is missing or older than `path`,
+    with the globals `overrides` (`{module: {name: value}}`, module
+    `arras` for the globals of no module) set; returns the file and whether
+    it was written. Raises `ValueError` when an override is refused."""
     # pylint: disable=import-outside-toplevel
     from arras.model import Model
-    if os.path.splitext(path)[1][1:].lower() in RUN_FORMATS:
+    from arras.editor._modules import apply_values
+    target = runfile(path, folder)
+    if target == path:
         return path, False
-    target = os.path.join(folder, os.path.splitext(os.path.basename(path))[0] + ".glm")
     if os.path.isfile(target) and os.path.getmtime(target) >= os.path.getmtime(path):
         return target, False
     os.makedirs(folder, exist_ok=True)
     temp = target + ".tmp.glm"
     try:
-        Model(path).write(temp)
+        model = Model(path)
+        for module, values in (overrides or {}).items():
+            error = apply_values(model, module, values or {})
+            if error:
+                raise ValueError(f"the globals set for {os.path.basename(path)}: {error}")
+        model.write(temp)
         os.replace(temp, target)
     finally:
         if os.path.exists(temp):
             os.remove(temp)
     return target, True
 
-def run_model(mode:str, output:str, path:str, out=None) -> int:
+def run_model(mode:str, output:str, path:str, out=None, overrides:dict|None=None) -> int: # pylint: disable=too-many-locals
     """@private Run model `path` in `mode`, writing the model to `output`
     and the progress to `out` (default `sys.stdout`); returns the exit code
 
@@ -239,17 +258,17 @@ def run_model(mode:str, output:str, path:str, out=None) -> int:
     if os.path.splitext(path)[1][1:].lower() not in RUN_FORMATS:
         name = os.path.basename(path)
         try:
-            runfile, written = convert(path, os.path.dirname(os.path.abspath(output)))
+            target, written = convert(path, os.path.dirname(os.path.abspath(output)), overrides)
         except Exception as err: # pylint: disable=broad-exception-caught
             # converters raise many types; any of them means the model cannot be run
             _send(out, {"stage": "convert", "runfile": None, "converted": False, "stdout": [],
                 "stderr": [f"ERROR [INIT]: cannot convert {name} to GLM to run it: {err}"]})
             _send(out, {"stage": "end", "returncode": exitcodes.LDERR, "stopped": False, "steps": 0})
             return exitcodes.LDERR
-        rel = os.path.basename(runfile)
+        rel = os.path.basename(target)
         _send(out, {"stage": "convert", "runfile": rel, "converted": written, "stderr": [],
             "stdout": [f"{'converted' if written else 'using'} {name} as {rel} (in the folder of the output)"]})
-        path = runfile
+        path = target
     seen: dict[str, Runner] = {}
     def progress(stage, timestamp, percent, stdout, stderr):
         runner = Runner.current() or seen.get("runner") # the done call runs after the run's context
@@ -272,14 +291,30 @@ def run_model(mode:str, output:str, path:str, out=None) -> int:
     return runner.returncode
 
 def main(argv:list[str]) -> int:
-    """@private `python -m arras.editor._qsts --mode MODE --output FILE MODEL`"""
+    """@private `python -m arras.editor._qsts --mode MODE --output FILE
+    [--globals JSON] MODEL`, or `python -m arras.editor._qsts --convert
+    FOLDER [--globals JSON] MODEL`, which converts the model (`convert()`)
+    and prints `{"runfile", "converted", "error"}`"""
     import argparse # pylint: disable=import-outside-toplevel
     parser = argparse.ArgumentParser(prog="python -m arras.editor._qsts")
-    parser.add_argument("--mode", choices=list(MODES), required=True)
-    parser.add_argument("--output", required=True)
+    parser.add_argument("--mode", choices=list(MODES))
+    parser.add_argument("--output")
+    parser.add_argument("--convert", metavar="FOLDER")
+    parser.add_argument("--globals", default="{}")
     parser.add_argument("model")
     args = parser.parse_args(argv)
-    return run_model(args.mode, args.output, args.model)
+    overrides = json.loads(args.globals)
+    if args.convert:
+        try:
+            target, written = convert(args.model, args.convert, overrides)
+        except Exception as err: # pylint: disable=broad-exception-caught
+            print(json.dumps({"runfile": None, "converted": False, "error": f"cannot convert {os.path.basename(args.model)} to GLM: {err}"}))
+            return 1
+        print(json.dumps({"runfile": target, "converted": written, "error": None}))
+        return 0
+    if not args.mode or not args.output:
+        parser.error("--mode and --output are required to run")
+    return run_model(args.mode, args.output, args.model, overrides=overrides)
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

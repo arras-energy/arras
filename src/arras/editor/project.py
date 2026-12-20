@@ -140,6 +140,7 @@ RECORD_FIELDS = {
     "module": "the active module, whose editor edits the active model (16.15)",
     "source": "URL the project was downloaded from (`Workspace.download()`, 16.27)",
     "module_urls": "URLs that modules added on the page were installed from, by module (16.28)",
+    "globals": "globals set on the Settings tab for models that are not .glm or .json files, by model file and module, applied to their generated runs/STEM.glm (16.35)",
     }
 """Fields of the project record; `modules`, `model`, and `module` are set
 by the page and may be missing"""

@@ -83,10 +83,16 @@ All `POST` requests must carry the header `X-Arras: 1` and a JSON body
     module and `confirm` is not set; otherwise project, after deleting them
     (`arras.editor.remove_module()`) and stopping the project's editors
   - `GET /api/projects/<name>/globals?module=M`: `arras.editor.module_info()`
-    of the active model (`M` `arras`: the globals that belong to no module)
+    of the active model (`M` `arras`: the globals that belong to no module);
+    for an active model that is not a `.glm` or `.json` file, those of its
+    generated `runs/STEM.glm` (converted first when missing or older,
+    16.35), with `runfile` set to its name
   - `POST /api/projects/<name>/globals`: `{"module", "values"}` -> the new
     `module_info()`, after `arras.editor.set_globals()` on the active model
-    (stops the project's editors)
+    (stops the project's editors); for an active model that is not a
+    `.glm` or `.json` file, on its generated `runs/STEM.glm`, and the
+    values are kept in the record's `globals`, which every new conversion
+    of the model applies (the model and its editors are unchanged)
   - `POST /api/projects/<name>/upload`: form fields `folder`, `overwrite`?,
     files `file` (one or more) -> project
   - `POST /api/projects/<name>/import`: `{"folder", "url", "file"?,
@@ -208,7 +214,7 @@ from arras.editor import (Editor, EditorError, PROTOCOL, editors, editors_for, m
 from arras.editor.project import Workspace, Project, ProjectError, FOLDERS, check_name
 from arras.editor.servers import TOOLS, EditorServers
 from arras.editor.console import Commands
-from arras.editor._qsts import QstsRuns, MODES as QSTS_MODES
+from arras.editor._qsts import QstsRuns, MODES as QSTS_MODES, RUN_FORMATS
 
 _logger = logging.getLogger(__file__)
 
@@ -536,6 +542,39 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
         in `models/`, else its first `.glm`, `.json`, or other model file"""
         return project.active_model(model_formats(editors_now if editors_now is not None else available()))
 
+    def overrides(project:Project, model:str) -> dict:
+        """The globals set on the Settings tab for `model`, a model that is
+        not a `.glm` or `.json` file (record field `globals`, 16.35)"""
+        found = (project.record.get("globals") or {}).get(model) or {}
+        return found if isinstance(found, dict) else {}
+
+    def model_runfile(project:Project, model:str) -> str:
+        """The file whose globals the Settings tab shows and changes and that
+        QSTS runs: the model itself when it is a `.glm` or `.json` file, else
+        `runs/STEM.glm`, converted from it (with the recorded globals) when
+        missing or older, in a separate process (16.35)"""
+        path = project.resolve("models", model)
+        if os.path.splitext(model)[1][1:].lower() in RUN_FORMATS:
+            return path
+        env = dict(os.environ)
+        from arras.model import Model # pylint: disable=import-outside-toplevel
+        if Model.module_installer is None:
+            env["ARRAS_MODULE_INSTALL"] = "0"
+        try:
+            result = subprocess.run([sys.executable, "-m", "arras.editor._qsts", "--convert", project.resolve("runs"),
+                "--globals", json.dumps(overrides(project, model)), path], cwd=os.path.dirname(path), env=env,
+                capture_output=True, text=True, timeout=CHECK_TIMEOUT, check=False)
+        except subprocess.TimeoutExpired as err:
+            raise ProjectError(f"converting 'models/{model}' to GLM did not finish in {CHECK_TIMEOUT} s") from err
+        try:
+            data = json.loads(result.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError) as err:
+            lines = result.stderr.strip().splitlines()
+            raise ProjectError(f"converting 'models/{model}' to GLM failed: {lines[-1] if lines else result.returncode}") from err
+        if data.get("error"):
+            raise ProjectError(data["error"])
+        return data["runfile"]
+
     def ensure_model(project:Project) -> str:
         """The active model of `project`, creating `models/NAME.glm` (loading
         the project's modules) when it has none"""
@@ -843,10 +882,13 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
         if not module:
             raise ProjectError("missing module")
         model = active_model(project)
-        path = project.resolve("models", model) if model else None
-        if path and os.path.splitext(path)[1].lower() not in (".glm", ".json"):
-            path = None
-        return jsonify(module_info(path, module))
+        if not model:
+            return jsonify(module_info(None, module))
+        path = model_runfile(project, model)
+        info = module_info(path, module)
+        if path != project.resolve("models", model):
+            info["runfile"] = os.path.basename(path)
+        return jsonify(info)
 
     @app.post("/api/projects/<name>/globals")
     def post_globals(name):
@@ -858,8 +900,19 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
         project = workspace().get(name)
         model = ensure_model(project)
         path = project.resolve("models", model)
-        if os.path.splitext(path)[1].lower() not in (".glm", ".json"):
-            raise ProjectError(f"the globals of 'models/{model}' cannot be changed (not a .glm or .json model)")
+        if os.path.splitext(model)[1][1:].lower() not in RUN_FORMATS:
+            # a model in another format: set them in its generated GLM, and keep them in the
+            # record so that they are set again whenever the GLM is converted anew (16.35)
+            runfile = model_runfile(project, model)
+            set_globals(runfile, module, values)
+            kept = dict(project.record.get("globals") or {})
+            mine = {key: dict(value) for key, value in overrides(project, model).items()}
+            mine.setdefault(module, {}).update({str(k): str(v) for k, v in values.items()})
+            kept[model] = mine
+            project.update(globals=kept)
+            info = module_info(runfile, module)
+            info["runfile"] = os.path.basename(runfile)
+            return jsonify(info)
         stop_project(name)
         set_globals(path, module, values)
         project.update()
@@ -1013,7 +1066,7 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
         if Model.module_installer is None: # installs turned off here: also in the run
             env["ARRAS_MODULE_INSTALL"] = "0"
         try:
-            return jsonify(run=runs.start(name, path, mode, output, env=env))
+            return jsonify(run=runs.start(name, path, mode, output, env=env, overrides=overrides(project, model)))
         except ValueError as err:
             return jsonify(error=str(err)), 409
 
