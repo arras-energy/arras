@@ -1133,6 +1133,8 @@ function qstsResults() {
     h("p", { class: "hint" }, `Model models/${run.model}`,
       run.runfile ? [" (run as ", h("a", { href: projectApi(`/file/runs/${enc(run.runfile)}`), download: run.runfile }, `runs/${run.runfile}`),
         ", the GLM file the run keeps converted from it)"] : "",
+      run.players ? [`; its time series, ${run.players.steps} step(s) from ${run.players.first} to ${run.players.last}, played into ${run.players.objects} object(s) by the players in `,
+        h("code", {}, `runs/${run.players.folder}/`)] : "",
       `, started ${when(run.started)}`, run.ended ? `, ended ${when(run.ended)}` : "",
       run.status !== "running" ? [". Output: ", h("a", { href: projectApi(`/file/runs/${enc(run.output)}`), download: run.output }, `runs/${run.output}`)] : ""),
     h("details", { open: run.status === "fail" }, h("summary", {}, `Simulation output (${log.length} line(s))`),

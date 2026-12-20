@@ -100,7 +100,7 @@ class QstsRuns:
             run = {"project": project, "mode": mode, "model": os.path.basename(path),
                 "output": os.path.basename(output), "status": "running", "started": _now(), "ended": None,
                 "stage": None, "clock": None, "timestamp": None, "percent": None, "steps": 0,
-                "metric": None, "returncode": None, "stop": False, "stdout": [], "stderr": [], "runfile": None,
+                "metric": None, "returncode": None, "stop": False, "stdout": [], "stderr": [], "runfile": None, "players": None,
                 "pid": proc.pid, "id": f"{proc.pid}-{time.time():.0f}"}
             self._runs[project] = run
             self._procs[project] = proc
@@ -139,7 +139,7 @@ class QstsRuns:
     def _update(self, run:dict, msg:dict) -> None:
         self._add(run, "stdout", [str(x) for x in msg.get("stdout") or []])
         self._add(run, "stderr", [str(x) for x in msg.get("stderr") or []])
-        for key in ("stage", "clock", "timestamp", "percent", "steps", "metric", "runfile"):
+        for key in ("stage", "clock", "timestamp", "percent", "steps", "metric", "runfile", "players"):
             if key in msg:
                 run[key] = msg[key]
         if msg.get("stage") == "end":
@@ -249,7 +249,11 @@ def run_model(mode:str, output:str, path:str, out=None, overrides:dict|None=None
 
     A model that is not a `.glm` or `.json` file is converted first
     (`convert()`, into the folder of `output`); a model that cannot be
-    converted ends the run with `arras.exitcodes.LDERR`.
+    converted ends the run with `arras.exitcodes.LDERR`. The time series
+    of a PYPOWER `.py` case become players of the run
+    (`arras.editor._players.attach()`, files in `STEM_players/` of the
+    folder of `output`); series that cannot be played end the run with
+    `LDERR` too.
     """
     # pylint: disable=import-outside-toplevel
     from arras.runner import Runner
@@ -268,7 +272,13 @@ def run_model(mode:str, output:str, path:str, out=None, overrides:dict|None=None
         rel = os.path.basename(target)
         _send(out, {"stage": "convert", "runfile": rel, "converted": written, "stderr": [],
             "stdout": [f"{'converted' if written else 'using'} {name} as {rel} (in the folder of the output)"]})
-        path = target
+        source, path = path, target
+        model = _players(mode, output, source, path, out, overrides)
+        if model is False:
+            _send(out, {"stage": "end", "returncode": exitcodes.LDERR, "stopped": False, "steps": 0})
+            return exitcodes.LDERR
+    else:
+        model = None
     seen: dict[str, Runner] = {}
     def progress(stage, timestamp, percent, stdout, stderr):
         runner = Runner.current() or seen.get("runner") # the done call runs after the run's context
@@ -280,7 +290,8 @@ def run_model(mode:str, output:str, path:str, out=None, overrides:dict|None=None
             "percent": percent, "steps": runner.steps if runner else 0,
             "metric": globs.getvalue("realtime_metric") if globs and mode == "realtime" else None,
             "stdout": stdout, "stderr": stderr})
-    runner = Runner(*MODES[mode], "--check", path, "-o", output, background=True, progress=progress)
+    files = [] if model is not None else [path]  # a model with players is run as it is
+    runner = Runner(*MODES[mode], "--check", *files, "-o", output, model=model, background=True, progress=progress)
     def stop(signum, frame): # pylint: disable=unused-argument
         runner.stop()
     signal.signal(signal.SIGTERM, stop)
@@ -289,6 +300,39 @@ def run_model(mode:str, output:str, path:str, out=None, overrides:dict|None=None
         pass
     _send(out, {"stage": "end", "returncode": runner.returncode, "stopped": runner.stopped, "steps": runner.steps})
     return runner.returncode
+
+def _players(mode:str, output:str, source:str, path:str, out, overrides:dict|None): # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+    """The model of `path`, the GLM converted from `source`, with the globals
+    `overrides` set (also when the file was converted without them) and
+    the players of the time series of a PYPOWER case `source`
+    (`arras.editor._players`), or `False` when it cannot be made (the error
+    was sent)"""
+    # pylint: disable=import-outside-toplevel
+    from arras.editor import _players
+    from arras.editor._modules import apply_values
+    from arras.model import Model
+    name = os.path.basename(source)
+    folder = os.path.join(os.path.dirname(os.path.abspath(output)), os.path.splitext(name)[0] + "_players")
+    try:
+        model = Model(path)
+        for module, values in (overrides or {}).items():
+            error = apply_values(model, module, values or {})
+            if error:
+                raise ValueError(f"the globals set for {name}: {error}")
+        series = _players.case_series(source) if os.path.splitext(source)[1].lower() == ".py" else []
+        if not series:
+            return model
+        info = _players.attach(model, series, folder, mode, overrides, now=time.time())
+    except Exception as err: # pylint: disable=broad-exception-caught
+        # the case file runs Python, and the model and tape module may refuse the players
+        _send(out, {"stage": "players", "players": None, "stdout": [],
+            "stderr": [f"ERROR [INIT]: cannot prepare the run of {name}: {err}"]})
+        return False
+    rel = os.path.basename(folder)
+    _send(out, {"stage": "players", "players": {**info, "folder": rel}, "stderr": [],
+        "stdout": [f"time series of {name}: {info['steps']} step(s) from {info['first']} to {info['last']}, "
+            f"played into {info['objects']} object(s) by the players in {rel}/"]})
+    return model
 
 def main(argv:list[str]) -> int:
     """@private `python -m arras.editor._qsts --mode MODE --output FILE

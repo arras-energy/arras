@@ -135,7 +135,9 @@ The page follows `UIDESIGN.md` (decisions 16.14 to 16.22):
     `runs/STEM.glm`, again whenever the model is newer, and that file is run
     (the *Settings* globals of such a model are those of that file; applied
     values are kept in the project record's `globals` and set again by
-    every new conversion); the top bar shows its clock and
+    every new conversion); the time series of a PYPOWER `.py` case (Arras
+    PyPower's multistep input) are played into the run by players written
+    to `runs/STEM_players/` when it starts; the top bar shows its clock and
     progress, *Results* its state and output lines, *Issues* its error
     and warning lines, and the model is written to
     `runs/MODEL_MODE.json` when it ends. The page asks to save unsaved

@@ -503,7 +503,12 @@ older than the model, kept otherwise; an unreadable model fails with
 `LDERR`), the recorded globals applied by every conversion, and a PYPOWER
 `.py` case project: its run, and its *Settings* globals read from and
 written to `runs/STEM.glm` and the record, kept after the model changes
-and used by the run (skipped when `arras-pypower` is not installed). Each run is a
+and used by the run; and the time series of a PYPOWER case played into
+runs (`arras.editor._players`): series combined by time and by step, the
+player files (base load `S` of buses, generator limits), the clock set
+from the series unless set on *Settings*, realtime runs played from now,
+and series that do not fit the model (the case tests are skipped when
+`arras-pypower` is not installed). Each run is a
 separate Python process; the tests take a few seconds.
 
 	pytest src/arras/_test/test_editor_qsts.py

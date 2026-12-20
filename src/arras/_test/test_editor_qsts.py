@@ -258,3 +258,96 @@ def test_pypower_case_globals(app, client, post):
     assert status == 400
     with open(os.path.join(root, "p1", "arras-project.json"), encoding="utf-8") as fh:
         assert "nothing" not in json.load(fh)["globals"]["case14.py"]["arras"]
+
+#
+# Time series played into QSTS runs (#157)
+#
+SERIES = [
+    {"name": "load", "delta": 1, "timed": True,
+     "index": ["2020-08-01 00:00:00+00:00", "2020-08-01 01:00:00+00:00", "2020-08-01 02:00:00+00:00"],
+     "columns": ["bus.Pd.2", "bus.Qd.3"], "values": [[10, 1], [20, 2], [30, 3]]},
+    {"name": "ev", "delta": 1, "timed": True,
+     "index": ["2020-08-01 01:00:00+00:00", "2020-08-01 02:00:00+00:00", "2020-08-01 03:00:00+00:00"],
+     "columns": ["bus.Pd.2", "gen.Pmax.2"], "values": [[1, 50], [2, 60], [3, 70]]},
+]
+
+def test_combine():
+    """Series are combined as Arras PyPower combines them: common times, shared columns summed"""
+    from arras.editor import _players # pylint: disable=import-outside-toplevel
+    combined = _players.combine(SERIES)
+    assert combined["index"] == SERIES[0]["index"][1:] and combined["timed"] and combined["delta"] == 1
+    assert combined["columns"] == ["bus.Pd.2", "bus.Qd.3", "gen.Pmax.2"]
+    assert combined["values"] == [[21, 2, 50], [32, 3, 60]]
+    untimed = [dict(SERIES[0], timed=False, index=["1", "2", "3"]), dict(SERIES[1], timed=False, index=["1", "2", "3"])]
+    assert _players.combine(untimed)["values"] == [[11, 1, 50], [22, 2, 60], [33, 3, 70]]
+    assert _players.combine([]) is None
+    with pytest.raises(_players.SeriesError, match="different step lengths"):
+        _players.combine([SERIES[0], dict(SERIES[1], delta=0.5)])
+    with pytest.raises(_players.SeriesError, match="time labels and others do not"):
+        _players.combine([SERIES[0], untimed[1]])
+    with pytest.raises(_players.SeriesError, match="same number of steps"):
+        _players.combine([untimed[0], dict(untimed[1], values=[[1, 2]], index=["1"])])
+
+def series_case(tmp_path, series=None):
+    """A copy of PYPOWER's case14.py with `series` (default `SERIES`), in a project folder"""
+    pytest.importorskip("pypower")
+    import pypower.editor # pylint: disable=import-outside-toplevel
+    with open(os.path.join(os.path.dirname(pypower.editor.__file__), "cases", "case14.py"), encoding="utf-8") as fh:
+        text = fh.read()
+    text = text.replace("    return ppc", f"    ppc[\"series\"] = {repr(SERIES if series is None else series)}\n\n    return ppc")
+    (tmp_path / "models").mkdir()
+    path = tmp_path / "models" / "case14.py"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+def run_lines(out):
+    return [json.loads(x[len(_qsts.MARKER):]) for x in out.getvalue().splitlines()]
+
+def test_players_timeseries(tmp_path, monkeypatch):
+    """The series of a PYPOWER case become players: the run goes from the first to the last
+    common time, buses get their base load S, generators their limits (#157)"""
+    path = series_case(tmp_path)
+    monkeypatch.chdir(path.parent)
+    runs = tmp_path / "runs"
+    out = io.StringIO()
+    code = _qsts.run_model("timeseries", str(runs / "case14_timeseries.json"), str(path), out=out)
+    msgs = run_lines(out)
+    assert code == 0, [m.get("stderr") for m in msgs]
+    players = next(m for m in msgs if m["stage"] == "players")["players"]
+    assert players == {"steps": 2, "objects": 3, "files": 3, "first": "2020-08-01 01:00:00 UTC",
+        "last": "2020-08-01 02:00:00 UTC", "folder": "case14_players"}
+    assert sorted(os.listdir(runs / "case14_players")) == ["pp_bus_2.csv", "pp_bus_3.csv", "pp_gen_2.csv"]
+    with open(runs / "case14_players" / "pp_bus_3.csv", encoding="utf-8") as fh:
+        rows = fh.read().splitlines()
+    assert rows[0] == "timestamp,S[MVA]" and rows[1] == "2020-08-01 01:00:00 UTC,94.2+2.0j"  # case Pd 94.2 MW kept
+    steps = [m["clock"] for m in msgs if m["stage"] == "step"]
+    assert steps == ["2020-08-01 01:00:00 UTC", "2020-08-01 02:00:00 UTC"]
+    with open(runs / "case14_timeseries.json", encoding="utf-8") as fh:
+        objects = json.load(fh)["objects"]
+    assert float(objects["pp_bus_2"]["Pd"].split()[0]) == pytest.approx(32)
+    assert float(objects["pp_bus_3"]["Qd"].split()[0]) == pytest.approx(3)
+    assert float(objects["pp_gen_2"]["Pmax"].split()[0]) == pytest.approx(60)
+    # starttime and stoptime set on the Settings tab are kept
+    out = io.StringIO()
+    sets = {"arras": {"stoptime": "2020-08-01 01:00:00 UTC"}}
+    assert _qsts.run_model("timeseries", str(runs / "x.json"), str(path), out=out, overrides=sets) == 0
+    assert [m["clock"] for m in run_lines(out) if m["stage"] == "step"] == ["2020-08-01 01:00:00 UTC"]
+
+def test_players_realtime(tmp_path):
+    """A realtime run plays the series from now"""
+    path = series_case(tmp_path)
+    from arras.model import Model # pylint: disable=import-outside-toplevel
+    from arras.editor import _players # pylint: disable=import-outside-toplevel
+    target, _ = _qsts.convert(str(path), str(tmp_path / "runs"))
+    model = Model(target)
+    info = _players.attach(model, SERIES, str(tmp_path / "runs" / "p"), "realtime", now=1797800000)
+    assert info["first"] == "2026-12-20 20:53:20 UTC" and info["last"] == "2026-12-20 21:53:20 UTC"
+    assert model.globals.get("starttime") == "2000-01-01 00:00:00 UTC"  # the runner starts realtime runs now
+
+def test_players_errors(tmp_path):
+    """Series that do not fit the model fail the run with LDERR"""
+    path = series_case(tmp_path, [dict(SERIES[0], columns=["bus.Pd.99", "bus.Qd.3"])])
+    out = io.StringIO()
+    assert _qsts.run_model("timeseries", str(tmp_path / "runs" / "x.json"), str(path), out=out) == exitcodes.LDERR
+    errors = [x for m in run_lines(out) for x in m.get("stderr") or []]
+    assert "cannot prepare the run of case14.py: series column 'bus.Pd.99': the model has no bus with bus_i 99" in errors[0]
