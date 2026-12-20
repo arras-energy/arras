@@ -102,6 +102,12 @@ All `POST` requests must carry the header `X-Arras: 1` and a JSON body
   - `POST /api/projects/<name>/rename`: `{"folder", "file", "new"}` -> project
   - `POST /api/projects/<name>/remove`: `{"folder", "file"}` -> project
   - `GET /api/projects/<name>/file/<folder>/<file>`: the file (download)
+  - `POST /api/projects/<name>/models/convert`: `{"file", "overwrite"?}`
+    writes `models/FILE` (not `.glm` or `.json`, e.g. a PYPOWER `.py` case)
+    as `models/STEM.glm` with `arras.model` (in a separate process, with
+    the *Settings* globals recorded for it) and makes it the active model
+    -> `{"project", "file", "objects"}`; status 409 with `"exists"` when
+    `models/STEM.glm` exists and `overwrite` is not set (decision 16.37)
   - `POST /api/projects/<name>/models/new`: `{"file", "editor"?, "template"?}`
     (`editor` a module whose editor creates the file, from `template`, or
     `""` for an empty GLM model) -> project
@@ -131,7 +137,10 @@ All `POST` requests must carry the header `X-Arras: 1` and a JSON body
   - `POST /api/modules/install`: `{"module", "url"?}` -> `{"installed": bool, "editors"}`
   - `POST /api/editor/open`: `{"project", "module", "file"?, "parent"?}`
     (`file` default the active model; `parent` the page origin) -> `{"url",
-    "embed_url", "embeds", "port", "module", "title", "file"}`
+    "embed_url", "embeds", "port", "module", "title", "file"}`; status 409
+    with `{"error", "convert": {"file", "target", "exists"}, "module",
+    "title"}` when the module's editor is the default editor and the model
+    is not a `.glm` or `.json` file (decision 16.37)
   - `GET /api/editor`: `{"running": [{"project", "file", "module", "title", "url", "port"}, ...]}`
   - `POST /api/editor/stop`: `{"project", "file"?, "module"?}` -> `{"stopped": bool}`
     (without `file`, every editor server of the project)
@@ -1112,6 +1121,13 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
         if editor is None and module in added and module in editors_now and ext in editors_now[module].formats \
                 and editors_now[module].opens(path):
             editor = editors_now[module] # a module of the project that the model does not use yet
+        own = editors_now.get(module)
+        if editor is None and own is not None and own.default and ext not in own.formats:
+            # the default editor edits GLM and JSON models only: offer to convert the model (16.37)
+            target = os.path.splitext(file)[0] + ".glm"
+            return jsonify(error=f"{own.title} edits .glm and .json models, and the active model 'models/{file}' is a .{ext} file"
+                " that holds only the objects of its own format", convert={"file": file, "target": target,
+                "exists": os.path.exists(project.resolve("models", target))}, module=module, title=own.title), 409
         if editor is None:
             raise ProjectError(f"no editor of module '{module}' opens 'models/{file}'"
                 + (f" (editors: {', '.join(choices)})" if choices else ""))
@@ -1122,6 +1138,32 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
             embed_url=editor.embed_url(host, started["port"], started["token"], parent),
             embeds=bool(editor.embeds), port=started["port"], module=editor.module,
             title=editor.title or editor.module, file=file)
+
+    @app.post("/api/projects/<name>/models/convert")
+    def convert_model(name):
+        """Write a model of another format (e.g. a PYPOWER `.py` case) as
+        `models/STEM.glm` and make it the active model (16.37)"""
+        data = body()
+        project = workspace().get(name)
+        file = str(data["file"])
+        path = project.resolve("models", file)
+        if not os.path.isfile(path):
+            raise ProjectError(f"'models/{file}' not found")
+        if os.path.splitext(file)[1][1:].lower() in RUN_FORMATS:
+            raise ProjectError(f"'models/{file}' is already a .glm or .json model")
+        target = os.path.splitext(file)[0] + ".glm"
+        dest = project.resolve("models", target)
+        if os.path.exists(dest) and not data.get("overwrite"):
+            return jsonify(error=f"'models/{target}' exists", exists=True), 409
+        from arras.editor import _helper # pylint: disable=import-outside-toplevel
+        try:
+            answer = _helper("arras.editor._modules", {"action": "convert", "path": path, "target": dest,
+                "globals": overrides(project, file)}, os.path.dirname(path), CHECK_TIMEOUT, f"converting 'models/{file}' to GLM")
+        except EditorError as err:
+            raise ProjectError(str(err)) from err
+        stop_project(project.name)
+        project.update(model=target)
+        return jsonify(project=project_dict(project), file=target, objects=answer.get("objects"))
 
     @app.get("/api/editor")
     def editor_running():

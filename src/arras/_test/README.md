@@ -530,7 +530,11 @@ renames and names that cannot be used, *Check* and the issues, *Delete*
 with references, *Undo* and *Redo*, *Import* of CSV, JSON, and gridlabd
 JSON and *Export* to CSV, saving and reading back a model with an invalid
 value, and the confirmation that saving over comments or macros needs; the
-HTTP routes and the token; and the editor process started by
-`EditorServers` for the `fakemod` distribution of `conftest.py`.
+HTTP routes and the token; the editor process started by
+`EditorServers` for the `fakemod` distribution of `conftest.py`; and an
+active model of another format: `/api/editor/open` answering 409 with
+`convert`, the conversion route's errors, and the conversion of the
+`examples/pypower/case14.py` case (skipped when `arras-pypower` is not
+installed).
 
 	pytest src/arras/_test/test_editor_default.py

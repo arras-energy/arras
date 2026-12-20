@@ -82,6 +82,10 @@ What is not promised
   - One page per editor process: two pages editing the same file do not
     see each other's changes.
 
+  - Only `.glm` and `.json` models are edited. For an active model of
+    another format the Arras Energy page offers to convert it to
+    `models/STEM.glm` (`POST /api/projects/<name>/models/convert`).
+
 HTTP routes
 -----------
 

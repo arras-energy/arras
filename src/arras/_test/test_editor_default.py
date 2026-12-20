@@ -1,6 +1,7 @@
 """Tests of the default module editor (`arras.editor.DefaultEditor` and
 `arras.editor.default`, decision 16.37; fast, no network)"""
 
+import os
 import json
 import time
 import doctest
@@ -10,6 +11,7 @@ import pytest
 
 import arras.editor
 import arras.editor.default
+import arras.editor.server
 from arras.editor import DefaultEditor, Editor, editors, get_editor, editors_for
 from arras.editor.default import Session, create_app
 from arras.editor.servers import EditorServers
@@ -328,3 +330,58 @@ def test_process(fakemod, tmp_path): # pylint: disable=unused-argument
 def test_main_needs_token(capsys):
     assert arras.editor.default.main(["demo", "m.glm"]) == 2
     assert "--token" in capsys.readouterr().err
+
+#
+# A model that the default editor cannot edit: conversion to GLM
+#
+CASE14 = os.path.join(os.path.dirname(__file__), "..", "..", "..", "examples", "pypower", "case14.py")
+
+@pytest.fixture(name="page")
+def fixture_page(tmp_path):
+    servers = EditorServers()
+    app = arras.editor.server.create_app(str(tmp_path / "root"), servers=servers)
+    app.config["EDITORS"] = lambda: {"assert": DefaultEditor("assert")}
+    project = app.config["WORKSPACE"].create("wecc")
+    yield app.test_client(), project
+    servers.stop_all()
+
+def page_call(client, path, data):
+    res = client.post(path, json=data, headers={"X-Arras": "1"})
+    return res.status_code, res.get_json()
+
+def test_open_needs_glm(page):
+    client, project = page
+    project.write("models", "case.py", b"# not read\n")
+    project.update(model="case.py", modules=["assert"], module="assert")
+    code, r = page_call(client, "/api/editor/open", {"project": "wecc", "module": "assert"})
+    assert code == 409 and r["convert"] == {"file": "case.py", "target": "case.glm", "exists": False}
+    assert r["title"] == "assert (default editor)" and ".py file" in r["error"]
+    project.write("models", "case.glm", b"")
+    code, r = page_call(client, "/api/editor/open", {"project": "wecc", "module": "assert"})
+    assert r["convert"]["exists"] is True
+
+def test_convert_errors(page):
+    client, project = page
+    project.write("models", "case.py", b"this is not a case\n")
+    project.write("models", "m.glm", b"")
+    code, r = page_call(client, "/api/projects/wecc/models/convert", {"file": "m.glm"})
+    assert code == 400 and "already" in r["error"]
+    code, r = page_call(client, "/api/projects/wecc/models/convert", {"file": "none.py"})
+    assert code == 400 and "not found" in r["error"]
+    code, r = page_call(client, "/api/projects/wecc/models/convert", {"file": "case.py"})
+    assert code == 400 and "case.py" in r["error"]
+    assert not os.path.exists(project.resolve("models", "case.glm"))
+    project.write("models", "case.glm", b"")
+    code, r = page_call(client, "/api/projects/wecc/models/convert", {"file": "case.py"})
+    assert code == 409 and r["exists"]
+
+def test_convert_case(page):
+    pytest.importorskip("pypower")
+    client, project = page
+    with open(CASE14, "rb") as fh:
+        project.write("models", "case14.py", fh.read())
+    project.update(model="case14.py", modules=["pypower", "assert"])
+    code, r = page_call(client, "/api/projects/wecc/models/convert", {"file": "case14.py"})
+    assert code == 200 and r["file"] == "case14.glm" and r["objects"] > 14
+    assert r["project"]["model"] == "case14.glm" and os.path.exists(project.resolve("models", "case14.py"))
+    assert "module pypower" in open(project.resolve("models", "case14.glm"), encoding="utf-8").read()

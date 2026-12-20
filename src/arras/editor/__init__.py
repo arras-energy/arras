@@ -233,7 +233,10 @@ property type, header properties first, then class properties by name. An
 edited row shows ✓, which checks and saves every value of the row (invalid
 values get a light red background, values that cannot be checked until
 the model runs a light yellow one; all are saved), and ×, which cancels
-the edits. The model is written to its file when the page saves.
+the edits. The model is written to its file when the page saves. The
+default editor edits `.glm` and `.json` models; for an active model of
+another format (e.g. a PYPOWER `.py` case) the page offers to convert it
+to `models/STEM.glm`, which becomes the active model.
 
 Module editor API
 -----------------
