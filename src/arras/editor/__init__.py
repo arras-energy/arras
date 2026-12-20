@@ -16,7 +16,7 @@ that manages *projects* (folders that collect the models, data, runs, and
 outputs of one study) and edits the active model of a project in the
 editors of its modules. A project that uses `module pypower;` edits its
 model in the editor that the `arras-pypower` distribution provides (Arras
-PyPower), whose tabs and solver buttons appear in the page. Module
+PyPower), whose tabs and solvers appear in the page. Module
 editors open only in the page: `arras` does not open a file on its own
 (`UIDESIGN.md`); `arras --run FILE|PROJECT` runs a simulation instead
 (`arras.main`). `arras PROJECT` opens a project in the page.
@@ -114,8 +114,22 @@ The page follows `UIDESIGN.md` (decisions 16.14 to 16.22):
     dropdown (the folders used recently and a folder chooser), *Undo* and
     *Redo* (sent to the active module editor), the active module dropdown
     (the project's modules, and *Install module…* at its bottom), the
-    solver buttons and dropdowns that the active module editor exports,
-    and *Exit* at the right edge.
+    *Run ▾* dropdown, and *Exit* at the right edge.
+
+  - *Run ▾* (decision 16.35) holds the solvers that the active module
+    editor exports, each a submenu named for the solver without a
+    leading "Run " (Arras PyPower's *Run PF* and *Run OPF* are *PF ▸* and
+    *OPF ▸*), or an item when the solver has no items; then the *QSTS*
+    label with *Timeseries*, which runs the time series of the project's
+    active model from `starttime` to `stoptime` with dynamic time steps,
+    and *Realtime*, which runs it from now with 1 s time steps locked to
+    the wall clock (`run_realtime`), until `stoptime` or *Stop*. A QSTS
+    run is a separate process of the page server (`POST
+    /api/projects/<name>/qsts`); the top bar shows its clock and
+    progress, *Results* its state and output lines, *Issues* its error
+    and warning lines, and the model is written to
+    `runs/MODEL_MODE.json` when it ends. The page asks to save unsaved
+    module editor changes first, because the run reads the saved model.
 
   - The tab bar holds *Project*, then the tabs that the active module
     editor exports, then *Results*, *Issues*, *Agent*, and *Settings*.
@@ -232,7 +246,7 @@ Module page to Arras Energy page:
 
 | `type` | Fields | Meaning |
 | ------ | ------ | ------- |
-| `ui` | `tabs`, `solvers`, `units`, `settings`, `agent`, `agents` | what the module exports: `tabs` `[{id, title, tooltip?, count?}]` shown between *Project* and *Results*; `solvers` `[{id, title, tooltip?, disabled?, busy?, items?: [{id, title, group?, tooltip?, disabled?}]}]` shown after the module dropdown (a solver with `items` is a dropdown); `units` `[{key, label, default}]` the display precision keys it uses; `settings` (bool) it has its own settings section; `agent` (bool) it has an agent page; `agents` the agent back ends it offers |
+| `ui` | `tabs`, `solvers`, `units`, `settings`, `agent`, `agents` | what the module exports: `tabs` `[{id, title, tooltip?, count?}]` shown between *Project* and *Results*; `solvers` `[{id, title, tooltip?, disabled?, busy?, items?: [{id, title, group?, tooltip?, disabled?}]}]` shown under *Run ▾* (a solver with `items` is a submenu; a leading "Run " of its `title` is dropped); `units` `[{key, label, default}]` the display precision keys it uses; `settings` (bool) it has its own settings section; `agent` (bool) it has an agent page; `agents` the agent back ends it offers |
 | `state` | `name`, `path`, `dirty`, `can_undo`, `can_redo` | the model's state, for the top bar |
 | `results` | `results` | the *Results* page (`null`: no results): `{title, status, status_text, cards: [{label, value, status?}], actions: [{id, title, tooltip?}], steps?: {labels, current}, tables: [{title, columns, rows, wide?}], plots?: [{title, table?, x: {title, values, date?}, series: [{name, values, axis?, dash?}], axes, current?, filename?}], notes: [{title, items}], log}`. A plot draws each series over `x.values` (times when `date`) against y axis `axis` (1, the default, to 3; `axes` are their titles; `dash` `dot` or `dash`), marks `current` (an index of `x.values`), and saves as `filename`.png; a plot with `table` is the *Plot* view of the table of that title; a click on a point sends `step` when `x.values` are the steps |
 | `issues` | `issues` | the *Issues* page: `[{level, where, message, goto?, detail?: {explain, constraints: [{element, constraint, value, goto?}]}}]` |

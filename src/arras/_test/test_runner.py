@@ -877,3 +877,90 @@ def test_progress_stages():
     assert Runner("--initialize", model=make('object thing { name "a"; }'),
         progress=lambda stage: calls.append(stage)).returncode == exitcodes.SUCCESS
     assert calls == ["init", "done"]
+
+#
+# Realtime mode (#157)
+#
+class FakeClock:
+    """Wall clock for realtime tests: `time()` returns the fake time and
+    `sleep(stop, delay)` advances it instead of waiting"""
+    def __init__(self, now:float, work:float=0.0, stop_after:int|None=None):
+        self.now = now
+        self.work = work          # seconds each step takes to compute
+        self.sleeps = []
+        self.stop_after = stop_after
+    def time(self) -> float:
+        self.now += self.work
+        return self.now
+    def sleep(self, stop, delay) -> bool:
+        self.sleeps.append(round(delay, 6))
+        self.now += delay
+        return self.stop_after is not None and len(self.sleeps) >= self.stop_after
+
+@pytest.fixture
+def fake_clock(monkeypatch):
+    def make_clock(now:float, **kwargs) -> FakeClock:
+        clock = FakeClock(now, **kwargs)
+        monkeypatch.setattr(arras.runner.time, "time", clock.time)
+        monkeypatch.setattr(arras.runner, "_realtime_sleep", clock.sleep)
+        return clock
+    return make_clock
+
+def test_realtime_starts_now(fake_clock):
+    """run_realtime starts at the current second, sets a past stoptime to NEVER, and steps 1 s on the wall clock"""
+    clock = fake_clock(START + 10*H + 0.25, stop_after=3)
+    model = make('object thing { name "a"; on_sync "python:test_runner.hourly"; }')
+    calls = []
+    runner = Runner("-D", "run_realtime=TRUE", model=model, progress=lambda stage, timestamp: calls.append((stage, timestamp)))
+    now = START + 10*H
+    assert runner.stopped and runner.returncode == exitcodes.RUNERR
+    assert model.globals.getvalue("starttime") == now
+    assert model.globals.getvalue("stoptime") == TS_NEVER
+    assert calls[:4] == [("init", None), ("step", now), ("step", now+1), ("step", now+2)]
+    assert [x[2] for x in LOG] == [now, now+1, now+2]  # the handler's hourly events do not set the step
+    assert clock.sleeps == [0.75, 1.0, 1.0]
+    assert 0 < model.globals.getvalue("realtime_metric") <= 1
+
+def test_realtime_stoptime(fake_clock):
+    """A stoptime after now ends a realtime run with success"""
+    fake_clock(START)
+    model = make('object thing { name "a"; on_sync "python:test_runner.hourly"; }', stop="2020-01-01 00:00:03 UTC")
+    runner = Runner("-D", "run_realtime=TRUE", model=model)
+    assert runner.returncode == exitcodes.SUCCESS and not runner.stopped
+    assert [x[2] for x in LOG] == [START, START+1, START+2, START+3]
+
+def test_realtime_falls_behind(fake_clock):
+    """A run slower than the wall clock skips the seconds it missed"""
+    fake_clock(START, work=1.6)
+    model = make('object thing { name "a"; on_sync "python:test_runner.hourly"; }', stop="2020-01-01 00:00:20 UTC")
+    runner = Runner("-D", "run_realtime=TRUE", "-v", model=model)
+    assert runner.returncode == exitcodes.SUCCESS
+    times = [x[2] for x in LOG]
+    assert times[0] > START and all(b - a >= 2 for a, b in zip(times[1:], times[2:]))
+    assert any("skipping" in line for line in runner.stderr)
+    assert model.globals.getvalue("realtime_metric") < 0.5
+
+def test_enter_realtime(fake_clock):
+    """enter_realtime switches an event-driven run to realtime once the clock reaches it"""
+    clock = fake_clock(START + 2*H + 0.5, stop_after=2)
+    model = make('object thing { name "a"; on_sync "python:test_runner.hourly"; }', stop="NEVER")
+    runner = Runner("-D", "enter_realtime=2020-01-01 01:00:00 UTC", model=model)
+    assert runner.stopped
+    times = [x[2] for x in LOG]
+    assert times[:2] == [START, START+H]       # event-driven until enter_realtime
+    assert times[2] == START + 2*H + 1         # then the next wall-clock second
+    assert clock.sleeps[0] == 0.5
+
+def test_realtime_iteration(fake_clock):
+    """An event at the clock still iterates before a realtime step advances"""
+    fake_clock(START, stop_after=1)
+    model = make('object thing { name "a"; on_sync "python:test_runner.iterate_once"; }')
+    runner = Runner("-D", "run_realtime=TRUE", model=model)
+    assert runner.stopped
+    assert [x[2] for x in LOG][:2] == [START, START]
+
+def iterate_once(name, t):
+    LOG.append(("sync", name, t))
+    if sum(1 for x in LOG if x[2] == t) == 1:
+        return t
+    return t + H

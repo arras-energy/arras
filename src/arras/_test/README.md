@@ -307,6 +307,10 @@ Fast, self-contained tests of `arras.runner` and `arras.main`:
 - the progress callback (argument selection, the `init`, `step`, and `done`
   stages (#116), stop by returning `False`,
   callbacks that raise) and background runs with `wait()` and `stop()`;
+- realtime mode (#157): `run_realtime` starting now, a past `stoptime`
+  becoming `NEVER`, 1 s steps on the wall clock, seconds skipped when the
+  run falls behind, `enter_realtime`, iterations at the clock, `stop()`
+  during the wait, and `realtime_metric`, with a stand-in wall clock;
 - module solvers in the loop: call order relative to the object handlers,
   `preinit` before the objects initialize (none initialize when it fails)
   and `postinit` (or `init`) after them, including deferred objects,
@@ -483,3 +487,17 @@ opening, listing, and stopping editor servers, and `/api/exit`.
 Run them alone with:
 
 	pytest src/arras/_test/test_editor.py src/arras/_test/test_editor_server.py
+
+test_editor_qsts.py
+-------------------
+
+Tests of the QSTS runs of the page (`arras.editor._qsts`, decision 16.35;
+#157): a timeseries run of a project's model through `POST` and `GET
+/api/projects/<name>/qsts` (its steps, progress, output lines, and output
+file), a realtime run locked to the wall clock and stopped with
+`/qsts/stop`, a second run refused while one runs, a failed run, the
+errors (no model, unknown mode, unknown project), a deleted project
+stopping its run, and the run process's protocol lines. Each run is a
+separate Python process; the tests take a few seconds.
+
+	pytest src/arras/_test/test_editor_qsts.py

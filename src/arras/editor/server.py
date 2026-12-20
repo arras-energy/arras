@@ -103,6 +103,22 @@ All `POST` requests must carry the header `X-Arras: 1` and a JSON body
   - `POST /api/projects/<name>/text/save`: `{"folder", "file", "text"}` -> project
   - `POST /api/projects/<name>/text/check`: `{"folder", "file"}` -> `{"ok",
     "objects", "modules", "problems", "error"}` (`arras.editor._check`)
+  - `POST /api/projects/<name>/qsts`: `{"mode"}` -> `{"run"}`: start a
+    quasi-steady time series run of the project's active model (`.glm` or
+    `.json`) in a separate process (decisions 16.12, 16.35): `mode`
+    `timeseries` runs from `starttime` to `stoptime` with dynamic time
+    steps, `realtime` runs from now with 1 s steps locked to the wall
+    clock (`-D run_realtime=TRUE`); the model is written to
+    `runs/MODEL_MODE.json` when the run ends. Status 409 while a run of
+    the project is running
+  - `GET /api/projects/<name>/qsts` -> `{"run"}`: the project's running or
+    last run, or `null`: `mode`, `model`, `output`, `status` (`running`,
+    `done`, `fail`, or `stopped`), `started`, `ended`, `stage`, `clock`,
+    `timestamp`, `percent`, `steps`, `metric` (`realtime_metric`),
+    `returncode`, `stdout` and `stderr` (the newest lines)
+  - `POST /api/projects/<name>/qsts/stop` -> `{"stopped", "run"}`: stop
+    the project's run at its next time step (`stopped` is `false` when no
+    run is running)
   - `POST /api/modules/install`: `{"module", "url"?}` -> `{"installed": bool, "editors"}`
   - `POST /api/editor/open`: `{"project", "module", "file"?, "parent"?}`
     (`file` default the active model; `parent` the page origin) -> `{"url",
@@ -189,6 +205,7 @@ from arras.editor import (Editor, EditorError, PROTOCOL, editors, editors_for, m
 from arras.editor.project import Workspace, Project, ProjectError, FOLDERS, check_name
 from arras.editor.servers import TOOLS, EditorServers
 from arras.editor.console import Commands
+from arras.editor._qsts import QstsRuns, MODES as QSTS_MODES
 
 _logger = logging.getLogger(__file__)
 
@@ -417,8 +434,11 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
     app.json.sort_keys = False # keep FOLDERS and TOOLS in workflow order
     servers = servers or EditorServers()
     atexit.register(servers.stop_all)
+    runs = QstsRuns()
+    atexit.register(runs.stop_all)
     app.config["WORKSPACE"] = Workspace(root)
     app.config["SERVERS"] = servers
+    app.config["RUNS"] = runs
     app.config["SHUTDOWN"] = shutdown or _shutdown
     app.config["EDITORS"] = editors
     app.config["EXIT_GRACE"] = EXIT_GRACE
@@ -610,6 +630,7 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
         except OSError as err:
             raise ProjectError(f"cannot use '{folder}' as the projects folder: {err}") from err
         servers.stop_all()
+        runs.stop_all()
         app.config["WORKSPACE"] = new
         return jsonify(root=new.root)
 
@@ -690,6 +711,7 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
         new = check_name(str(body()["new"]), "project name")
         workspace().get(name)
         stop_project(name)
+        runs.forget(name)
         return jsonify(project_dict(workspace().rename(name, new)))
 
     @app.post("/api/projects/<name>/copy")
@@ -702,6 +724,7 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
         if body().get("confirm") != name:
             raise ProjectError("deleting a project needs {\"confirm\": NAME}")
         stop_project(name)
+        runs.forget(name)
         workspace().delete(name)
         return jsonify(deleted=name)
 
@@ -968,6 +991,39 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
             lines = result.stderr.strip().splitlines()
             raise ProjectError(f"the check failed: {lines[-1] if lines else result.returncode}") from err
 
+    @app.post("/api/projects/<name>/qsts")
+    def qsts_start(name):
+        from arras.main import MODEL_FORMATS # pylint: disable=import-outside-toplevel
+        from arras.model import Model # pylint: disable=import-outside-toplevel
+        project = workspace().get(name)
+        mode = str(body().get("mode") or "")
+        if mode not in QSTS_MODES:
+            raise ProjectError(f"unknown QSTS mode '{mode}' (modes: {', '.join(QSTS_MODES)})")
+        model = project.active_model(MODEL_FORMATS)
+        if model is None or os.path.splitext(model)[1][1:].lower() not in MODEL_FORMATS:
+            raise ProjectError(f"project '{name}' has no .glm or .json model to run"
+                + (f" (its active model is '{model}')" if model else ""))
+        path = project.resolve("models", model)
+        output = project.resolve("runs", f"{os.path.splitext(model)[0]}_{mode}.json")
+        os.makedirs(os.path.dirname(output), exist_ok=True)
+        env = dict(os.environ)
+        if Model.module_installer is None: # installs turned off here: also in the run
+            env["ARRAS_MODULE_INSTALL"] = "0"
+        try:
+            return jsonify(run=runs.start(name, path, mode, output, env=env))
+        except ValueError as err:
+            return jsonify(error=str(err)), 409
+
+    @app.get("/api/projects/<name>/qsts")
+    def qsts_status(name):
+        workspace().get(name)
+        return jsonify(run=runs.status(name))
+
+    @app.post("/api/projects/<name>/qsts/stop")
+    def qsts_stop(name):
+        workspace().get(name)
+        return jsonify(stopped=runs.stop(name), run=runs.status(name))
+
     @app.post("/api/modules/install")
     def module_install():
         from arras.model import Model, ModelError # pylint: disable=import-outside-toplevel
@@ -1076,12 +1132,14 @@ def create_app(root:str, allow_remote:bool=False, shutdown=None, servers:EditorS
     @app.post("/api/exit")
     def exit_server():
         servers.stop_all()
+        runs.stop_all()
         threading.Timer(0.2, app.config["SHUTDOWN"]).start()
         return jsonify(exit=True)
 
     def exit_now():
         pending_exit["timer"] = None
         servers.stop_all()
+        runs.stop_all()
         app.config["SHUTDOWN"]()
 
     @app.post("/api/exit/beacon")

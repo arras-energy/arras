@@ -175,6 +175,16 @@ body.shell .topbar .exit { margin-left: 4px; }
 .dropdown button.install { color: var(--accent) !important; font-weight: 600; }
 .dropdown .sep { font-size: 10px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); padding: 6px 8px 2px; }
 .dropdown .sep-line { border-top: 1px solid var(--line); margin: 4px 0; }
+/* Run ▾ (decision 16.35): module solvers as submenus that open to the right, then QSTS */
+.dropdown.run { overflow: visible; max-height: none; min-width: 180px; }
+.submenu { position: relative; }
+.submenu > button .desc { margin-left: auto; }
+.submenu > .dropdown.sub { top: -5px; left: calc(100% + 2px); }
+.submenu:not(.disabled):hover > .dropdown.sub, .submenu:not(.disabled):focus-within > .dropdown.sub { display: block; }
+.dropdown button.stop { color: #c0392b !important; font-weight: 600; }
+.dropdown .desc.busy { color: #d4a017; }
+.qsts-results { margin-bottom: 24px; }
+.qsts-results .res-title button.stop { margin-left: 12px; font-size: 12px; }
 .dropdown .note, .dropdown .current { color: var(--muted); font-size: 12px; padding: 4px 8px; }
 .dropdown .current { font-family: var(--mono); color: var(--ink); word-break: break-all; }
 .dropdown .mtitle, .dropdown .desc { color: var(--muted); font-size: 12px; margin-left: auto; }
@@ -229,6 +239,7 @@ table.globals input, table.globals select { padding: 2px 5px; font-size: 12px; }
 .res-title { display: flex; align-items: center; gap: 10px; font-size: 16px; }
 .res-title .status { font-size: 12px; padding: 1px 8px; border-radius: 9px; background: var(--sel); color: var(--accent); }
 .res-title .status.fail { background: #fde8e6; color: var(--err); }
+.res-title .status.warn { background: #fdf1dc; color: #a36506; }
 .cards { display: flex; flex-wrap: wrap; gap: 10px; margin: 8px 0 12px; }
 .card.stat { padding: 8px 12px; margin: 0; min-width: 130px; }
 .card.stat .k { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; }

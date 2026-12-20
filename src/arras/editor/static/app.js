@@ -42,7 +42,8 @@ const S = {
   resView: {},         // Results table title -> "plot" when its plot is shown instead of its rows
   nextId: 1,
   replies: new Map(),  // command id -> {resolve, reject, timer}
-  progress: null,      // top bar progress: {text, status: busy|done|error, step?, total?, started}
+  progress: null,      // top bar progress: {text, status: busy|done|error, step?, total?, percent?, started}
+  qsts: null,          // the open project's QSTS run: {project, run} (GET .../qsts), or null
   loading: 0,          // number of the project load in progress (a newer load stops an older one)
 };
 
@@ -126,10 +127,10 @@ function loadSettings() {
 // finished it shows done (or failed) for a few seconds.
 
 let progressTimer = null, progressTick = null;
-function progress(text, { status = "busy", step, total } = {}) {
+function progress(text, { status = "busy", step, total, percent } = {}) {
   clearTimeout(progressTimer);
   const started = status === "busy" && S.progress && S.progress.status === "busy" ? S.progress.started : Date.now();
-  S.progress = { text, status, step, total, started };
+  S.progress = { text, status, step, total, percent, started };
   if (status === "busy") {
     if (!progressTick) progressTick = setInterval(renderProgress, 1000);
   } else {
@@ -147,11 +148,12 @@ function renderProgress() {
   el.className = `progress ${p.status}`;
   const secs = Math.round((Date.now() - p.started) / 1000);
   const several = p.total > 1 && p.status === "busy";
+  const percent = p.status === "busy" && typeof p.percent === "number" ? p.percent : null;  // a QSTS timeseries run
   el.title = p.text;
   el.replaceChildren(...[
     h("span", { class: "dot" }, p.status === "busy" ? "●" : p.status === "done" ? "✓" : "✕"),
-    several ? h("span", { class: "bar" }, h("span", { style: `width:${Math.round(100 * (p.step - 1) / p.total)}%` })) : null,
-    h("span", { class: "ptext" }, several ? `${p.step}/${p.total} ` : "", p.text),
+    several || percent !== null ? h("span", { class: "bar" }, h("span", { style: `width:${percent !== null ? Math.round(percent) : Math.round(100 * (p.step - 1) / p.total)}%` })) : null,
+    h("span", { class: "ptext" }, several ? `${p.step}/${p.total} ` : percent !== null ? `${Math.round(percent)}% ` : "", p.text),
     p.status === "busy" && secs >= 2 ? h("span", { class: "elapsed" }, `${secs} s`) : null].filter(Boolean));
 }
 
@@ -410,6 +412,7 @@ async function openProject(name) {
     if (!(await leaveProject())) { setHash(S.project.name); return; }
   }
   setHash(name);
+  clearTimeout(qstsTimer); S.qsts = null;
   if (!name) { S.loading++; S.project = null; S.tab = "project"; render(); return; }
   progress(`Loading project ${name}`);
   try {
@@ -424,6 +427,7 @@ async function openProject(name) {
   store(PROJECT_KEY, name);
   S.info = {}; S.infoError = {}; S.globalsEdit = {}; S.globalsTab = null; S.globalsFilter = "";
   render();
+  qstsPoll();  // a run of the project may be running (the page was reloaded)
   await loadModules();
 }
 
@@ -950,10 +954,13 @@ function renderChrome() {
   }
   for (const [id, title, tip] of STANDARD_TABS) {
     let mark = null;
+    const qrun = S.qsts && p && S.qsts.project === p.name ? S.qsts.run : null;
     if (id === "results" && f && f.results) mark = h("span", { class: "status-dot " + (f.results.status || "") });
-    if (id === "issues" && f && f.issues.length) {
-      const errs = f.issues.filter(i => i.level === "error").length;
-      mark = h("span", { class: "count issues " + (errs ? "has-err" : "has-warn"), title: `${errs} error(s), ${f.issues.length - errs} warning(s)` }, f.issues.length);
+    else if (id === "results" && qrun) mark = h("span", { class: "status-dot " + ({ done: "ok", fail: "fail", stopped: "warn" }[qrun.status] || "") });
+    const issues = id === "issues" ? [...(f ? f.issues : []), ...qstsIssues()] : [];
+    if (issues.length) {
+      const errs = issues.filter(i => i.level === "error").length;
+      mark = h("span", { class: "count issues " + (errs ? "has-err" : "has-warn"), title: `${errs} error(s), ${issues.length - errs} warning(s)` }, issues.length);
     }
     tabs.push(h("button", { "data-tab": id, title: tip }, title, mark));
   }
@@ -962,15 +969,27 @@ function renderChrome() {
   document.title = p ? `${dirtyFrames().length ? "• " : ""}${p.name} · Arras Energy` : "Arras Energy";
 }
 
-// Solver buttons and dropdowns exported by the active module (item 6)
+// The Run ▾ dropdown (item 6, decision 16.35): one nested menu for every
+// solver. The solvers the active module exports come first, each a submenu
+// named for the solver without its leading "Run " (Arras PyPower's Run PF ▾
+// and Run OPF ▾ are PF ▸ and OPF ▸), or an item when it has no items; then
+// the QSTS label with Timeseries and Realtime, which run the project's active
+// model (qstsStart()), and Stop while a QSTS run is running.
+const solverLabel = (s) => s.title.replace(/^Run\s+/i, "") || s.title;
+
 function renderSolvers(f) {
   const box = $("#solvers");
+  if (!S.project) { box.replaceChildren(); return; }
   const solvers = (f && f.ui && f.ui.solvers) || [];
-  box.replaceChildren(...solvers.map(s => {
-    const caret = h("span", { class: "caret" }, s.busy ? "●" : "▾");
+  const run = S.qsts && S.qsts.project === S.project.name ? S.qsts.run : null;
+  const qstsBusy = !!(run && run.status === "running");
+  const busy = qstsBusy || solvers.some(s => s.busy);
+  const entries = solvers.map(s => {
+    const label = solverLabel(s), off = !!s.disabled || !!s.busy;
     if (!s.items) {
-      return h("button", { class: "primary" + (s.busy ? " solving" : ""), disabled: !!s.disabled || !!s.busy, title: s.tooltip || null,
-        onclick: () => { solveStarted(f, s.title); post(f, { type: "solve", solver: s.id, item: null }); } }, s.title);
+      return h("button", { role: "menuitem", disabled: off, title: s.tooltip || null,
+        onclick: () => { closeMenus(); solveStarted(f, s.title); post(f, { type: "solve", solver: s.id, item: null }); } },
+        label, s.busy ? h("span", { class: "desc busy" }, "●") : null);
     }
     const id = `solver-menu-${s.id}`;
     let group = null;
@@ -980,11 +999,141 @@ function renderSolvers(f) {
       items.push(h("button", { role: "menuitem", disabled: !!it.disabled, title: it.tooltip || null,
         onclick: () => { closeMenus(); solveStarted(f, `${s.title} · ${it.title}`); post(f, { type: "solve", solver: s.id, item: it.id }); } }, it.title));
     }
-    return h("div", { class: "menu" },
-      h("span", { class: "btn-wrap", title: s.tooltip || null },
-        h("button", { class: "primary" + (s.busy ? " solving" : ""), "data-menu": id, disabled: !!s.disabled || !!s.busy }, s.title, " ", caret)),
-      h("div", { id, class: "dropdown", role: "menu" }, items));
-  }));
+    return h("div", { class: "submenu" + (off ? " disabled" : ""), title: s.tooltip || null },
+      h("button", { role: "menuitem", "aria-haspopup": "menu", disabled: off,
+        onclick: (e) => { e.stopPropagation(); const d = document.getElementById(id); const open = d.classList.contains("open");
+          $$(".dropdown.sub.open").forEach(x => x.classList.remove("open")); if (!open) d.classList.add("open"); } },
+        label, h("span", { class: "desc" }, s.busy ? "●" : "▸")),
+      h("div", { id, class: "dropdown sub", role: "menu", "aria-label": label }, items));
+  });
+  const qsts = [h("div", { class: "sep", title: "Quasi-steady time series of the project's active model" }, "QSTS"),
+    h("button", { role: "menuitem", disabled: qstsBusy, title: QSTS_TIPS.timeseries,
+      onclick: () => { closeMenus(); guarded(() => qstsStart("timeseries")); } }, "Timeseries"),
+    h("button", { role: "menuitem", disabled: qstsBusy, title: QSTS_TIPS.realtime,
+      onclick: () => { closeMenus(); guarded(() => qstsStart("realtime")); } }, "Realtime")];
+  if (qstsBusy) qsts.push(h("button", { role: "menuitem", class: "stop", title: `Stop the ${run.mode} run at its next time step`,
+    onclick: () => { closeMenus(); guarded(qstsStop); } }, "Stop", h("span", { class: "desc" }, run.mode)));
+  box.replaceChildren(h("div", { class: "menu" },
+    h("button", { id: "run-btn", class: "primary" + (busy ? " solving" : ""), "data-menu": "run-menu",
+      title: "Run a solver of the active module, or a time series of the active model" },
+      "Run ", h("span", { class: "caret" }, busy ? "●" : "▾")),
+    h("div", { id: "run-menu", class: "dropdown run", role: "menu", "aria-label": "Run" },
+      entries, entries.length ? h("div", { class: "sep-line" }) : null, qsts)));
+}
+
+// ---- QSTS runs (Run ▾ › QSTS, decision 16.35) --------------------------------------
+// The page server runs the project's active model in a separate process
+// (POST .../qsts); the page polls its state every second while it runs and
+// shows it in the top bar, on Results, and on Issues.
+
+const QSTS_TIPS = {
+  timeseries: "Run the time series of the active model from starttime to stoptime, from one event to the next (dynamic time steps), as GridLAB-D does",
+  realtime: "Run the time series of the active model starting now, with 1-second time steps locked to the wall clock, until stoptime or Stop",
+};
+const QSTS_POLL = 1000;  // ms between polls while a run runs
+let qstsTimer = null;
+
+async function qstsStart(mode) {
+  const p = S.project;
+  if (!p) return;
+  if (dirtyFrames().length) {
+    const go = await new Promise(resolve => {
+      dialog("Save before running?", [h("p", {}, "A module editor has unsaved changes. The run reads the saved model file: save every model first?")],
+        "Save and run", async () => { resolve(true); });
+      $("#dialog").addEventListener("close", () => resolve(false), { once: true });
+    });
+    if (!go) return;
+    await saveAll();
+  }
+  const data = await api(projectApi("/qsts"), { mode });
+  S.qsts = { project: p.name, run: data.run };
+  qstsShow();
+  qstsSchedule();
+}
+
+async function qstsStop() {
+  if (!S.project) return;
+  const data = await api(projectApi("/qsts/stop"), {});
+  if (data.run) S.qsts = { project: S.project.name, run: data.run };
+  qstsShow();
+}
+
+function qstsSchedule() {
+  clearTimeout(qstsTimer);
+  qstsTimer = setTimeout(qstsPoll, QSTS_POLL);
+}
+
+// Read the project's run; keeps polling while it runs
+async function qstsPoll() {
+  clearTimeout(qstsTimer);
+  const p = S.project;
+  if (!p) { S.qsts = null; return; }
+  let data;
+  try { data = await api(projectApi("/qsts")); } catch (_) { qstsSchedule(); return; }
+  if (!S.project || S.project.name !== p.name) return;
+  const was = S.qsts && S.qsts.project === p.name && S.qsts.run ? S.qsts.run.status : null;
+  S.qsts = { project: p.name, run: data.run };
+  if (!data.run) { renderChrome(); return; }
+  if (data.run.status === "running") { qstsShow(); qstsSchedule(); return; }
+  if (was === "running") {  // it just ended
+    qstsShow();
+    reloadProject().catch(() => {});  // its output file is in runs/
+  } else {
+    renderChrome();
+  }
+}
+
+// The run's state in the top bar, and the Results and Issues tabs when shown
+function qstsShow() {
+  const run = S.qsts && S.qsts.run;
+  if (!run) return;
+  const what = `QSTS ${run.mode}`;
+  if (run.status === "running") {
+    const at = run.clock ? `at ${run.clock}` : "initializing";
+    const metric = run.mode === "realtime" && run.metric !== null && run.metric !== undefined ? ` (realtime metric ${(+run.metric).toFixed(2)})` : "";
+    progress(`${what} ${at}${metric}`, { percent: run.mode === "timeseries" ? run.percent : null });
+  } else if (run.status === "done") {
+    progress(`${what} done: ${run.steps} time step(s)${run.clock ? `, ended at ${run.clock}` : ""}`, { status: "done" });
+  } else if (run.status === "stopped") {
+    progress(`${what} stopped${run.clock ? ` at ${run.clock}` : ""} after ${run.steps} time step(s)`, { status: "done" });
+  } else {
+    progress(`${what} failed: see Issues`, { status: "error" });
+  }
+  renderChrome();
+  if (["results", "issues"].includes(S.tab)) renderPage();
+}
+
+// The run's messages as issues: ERROR and WARNING lines of its stderr (the
+// "simulation stopped" line of a run that Stop ended is not one)
+function qstsIssues() {
+  const run = S.qsts && S.project && S.qsts.project === S.project.name ? S.qsts.run : null;
+  if (!run) return [];
+  return run.stderr.map(line => {
+    const m = /^(ERROR|WARNING)\s*\[([^\]]*)\]:\s*(.*)$/.exec(line);
+    if (!m || (run.status === "stopped" && /^simulation stopped at /.test(m[3]))) return null;
+    return { level: m[1].toLowerCase(), where: `QSTS ${run.mode} · ${m[2]}`, message: m[3] };
+  }).filter(Boolean);
+}
+
+// The run on the Results tab: its state, the output file, and the output lines
+function qstsResults() {
+  const run = S.qsts && S.project && S.qsts.project === S.project.name ? S.qsts.run : null;
+  if (!run) return null;
+  const status = { running: "running", done: "done", stopped: "stopped", fail: "failed" }[run.status] || run.status;
+  const cls = { done: "ok", fail: "fail", stopped: "warn" }[run.status] || "";
+  const cards = [["Mode", run.mode === "realtime" ? "Realtime" : "Timeseries"], ["Status", status, cls],
+    ["Clock", run.clock || "–"], ["Time steps", String(run.steps || 0)]];
+  if (run.mode === "timeseries" && run.percent !== null && run.percent !== undefined) cards.push(["Done", `${(+run.percent).toFixed(1)}%`]);
+  if (run.mode === "realtime" && run.metric !== null && run.metric !== undefined) cards.push(["Realtime metric", (+run.metric).toFixed(3)]);
+  const log = [...run.stderr, ...run.stdout];
+  return h("div", { class: "qsts-results" },
+    h("h2", { class: "res-title" }, `QSTS ${run.mode}`, h("span", { class: `status ${cls}` }, status),
+      run.status === "running" ? h("button", { class: "stop", onclick: () => guarded(qstsStop), title: "Stop the run at its next time step" }, "Stop") : null),
+    h("div", { class: "cards" }, cards.map(([k, v, c]) => h("div", { class: "card stat" }, h("div", { class: "k" }, k), h("div", { class: `v ${c || ""}` }, v)))),
+    h("p", { class: "hint" }, `Model models/${run.model}, started ${when(run.started)}`, run.ended ? `, ended ${when(run.ended)}` : "",
+      run.status !== "running" ? [". Output: ", h("a", { href: projectApi(`/file/runs/${enc(run.output)}`), download: run.output }, `runs/${run.output}`)] : ""),
+    h("details", { open: run.status === "fail" }, h("summary", {}, `Simulation output (${log.length} line(s))`),
+      h("pre", { class: "log" }, log.length ? log.join("\n") : "(no output)")));
 }
 
 // ---- tabs and pages --------------------------------------------------------------
@@ -1303,11 +1452,12 @@ function tablePlotBlock(f, r, t, p) {
 }
 
 function resultsPage() {
+  const qsts = qstsResults();
   const none = noModule("results");
-  if (none) return none;
+  if (none) return qsts || none;
   const f = activeFrame(), r = f.results;
-  if (!r) return h("div", { class: "empty" }, h("div", { class: "big" }, "No results yet"), `Run a solver of ${f.title} from the top bar. Any edit clears the results.`);
-  const kids = [h("h2", { class: "res-title" }, r.title || "Results", r.status_text ? h("span", { class: `status ${r.status || ""}` }, r.status_text) : null)];
+  if (!r) return qsts ? [qsts] : h("div", { class: "empty" }, h("div", { class: "big" }, "No results yet"), `Run a solver of ${f.title} from Run ▾ on the top bar. Any edit clears the results.`);
+  const kids = [qsts, h("h2", { class: "res-title" }, r.title || "Results", r.status_text ? h("span", { class: `status ${r.status || ""}` }, r.status_text) : null)];
   if (r.steps && r.steps.labels && r.steps.labels.length) {
     const n = r.steps.labels.length, k = r.steps.current || 0;
     kids.push(h("div", { class: "step-picker" }, h("span", {}, "Step"),
@@ -1337,11 +1487,13 @@ function gotoIssue(f, target) {
 }
 
 function issuesPage() {
+  const qsts = qstsIssues();
   const none = noModule("issues");
-  if (none) return none;
-  const f = activeFrame();
-  if (!f.issues.length) return h("div", { class: "empty" }, h("div", { class: "big" }, "No issues found"), `${f.title} reports no errors or warnings.`);
-  const sorted = [...f.issues].sort((a, b) => (a.level === b.level ? 0 : a.level === "error" ? -1 : 1));
+  if (none && !qsts.length) return none;
+  const f = none ? null : activeFrame();
+  const all = [...(f ? f.issues : []), ...qsts];
+  if (!all.length) return h("div", { class: "empty" }, h("div", { class: "big" }, "No issues found"), `${f.title} reports no errors or warnings.`);
+  const sorted = [...all].sort((a, b) => (a.level === b.level ? 0 : a.level === "error" ? -1 : 1));
   return sorted.map(is => {
     const row = h("div", { class: "issue" + (is.goto || is.detail ? " link" : ""), onclick: () => {
         if (is.detail) { is.open = !is.open; renderPage(); } else if (is.goto) gotoIssue(f, is.goto);
