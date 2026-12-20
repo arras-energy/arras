@@ -40,8 +40,12 @@ The UI is based on the `eudoxys/ppedit` package with the following changes:
 
 16. The `Project` tab has an `Archive` button to the right of `Save as…`, which downloads a zip file archive of the current project. The `Open` dropdown has an `Archive…` item, which opens a zip file upload dialog; the uploaded archive is extracted into a new folder of the projects folder and the project opens.
 
+## Request (maintainer, 2026-12-20, #161)
+
+17. The list of globals on the `Settings` page can be long and is not ordered in any particular way, so a sort beside the heading for the global name orders it by name.
+
 ## Request (maintainer, 2026-12-20, #157)
 
-17. A single nested `Run` dropdown on the top bar replaces the `Run PF` and `Run OPF` buttons; they are under `Run`, labeled `PF` and `OPF`. Under `Run`, a `QSTS` label has two run options below it: `Timeseries` runs the traditional GridLAB-D time-series solution from start time to stop time using dynamic time-stepping, and `Realtime` runs the time series starting now with 1-second time steps every second, so that the simulation clock stays locked to the wall clock.
+18. A single nested `Run` dropdown on the top bar replaces the `Run PF` and `Run OPF` buttons; they are under `Run`, labeled `PF` and `OPF`. Under `Run`, a `QSTS` label has two run options below it: `Timeseries` runs the traditional GridLAB-D time-series solution from start time to stop time using dynamic time-stepping, and `Realtime` runs the time series starting now with 1-second time steps every second, so that the simulation clock stays locked to the wall clock.
 
 The implementation is described in `DESIGN.md` decisions 16.14 to 16.22, 16.25 to 16.28, 16.33, and 16.35, and the page protocol between the Arras Energy page and the module editors in the `arras.editor` documentation.

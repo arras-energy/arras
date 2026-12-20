@@ -78,6 +78,13 @@ def test_start_screen(client):
     assert b'id="splash-about"' in page and b'id="splash-close"' in page
     assert b"openAbout()" in script
 
+def test_globals_sort(client):
+    # the Settings globals sort by name from a button beside the Global heading (#161)
+    script = client.get("/static/app.js").data
+    assert b"function globalsNameHeading()" in script and b"globalsNameHeading()," in script
+    assert b"S.globalsSort = dir === 0 ? 1 : dir > 0 ? -1 : 0;" in script
+    assert b"table.globals th .sort-button" in client.get("/static/style.css").data
+
 def test_about_distribution(tmp_path, monkeypatch):
     # version, license, copyright, summary, and homepage come from the distribution's metadata
     import arras.editor.server # pylint: disable=import-outside-toplevel
