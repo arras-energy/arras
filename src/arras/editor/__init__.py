@@ -200,8 +200,10 @@ The page (`arras --edit`) is expected to satisfy, given a projects folder:
      model and that module (or reuses the one running) on a free loopback
      port, and shows its page inside the Arras Energy page
      (`arras.editor.servers`); the module editor saves its edits to the
-     model file. Models whose modules provide no editor open in the text
-     editor, in a new browser tab.
+     model file. A module whose installed distribution provides no editor
+     gets the default editor (`DefaultEditor`, decision 16.37). Models
+     whose modules provide no editor open in the text editor, in a new
+     browser tab.
 
   5. Removing a module from a project deletes, after the user confirms
      the list, the objects of its classes in every model of the project
@@ -213,6 +215,25 @@ The page (`arras --edit`) is expected to satisfy, given a projects folder:
   7. `arras --edit` starts a server only if no Arras Energy server answers
      on the port; otherwise it opens the page on the running server,
      whatever its projects folder.
+
+Default editor
+--------------
+
+A module whose installed distribution provides no `arras.editors` entry
+point is edited in the default editor (`DefaultEditor`, which runs
+`arras.editor.default`; decision 16.37, `UIDESIGN.md` item 19). It
+exports one tab for each class that the module publishes. Each tab has a
+top row with a *select all* check box, *New*, *Delete* (the checked
+objects), *Import* (CSV or JSON), *Export* (CSV of the checked objects, or
+of all when none is checked), *Check* (the checked objects, or all), and
+*Properties ▾*, which chooses the header and class properties shown (by
+default `name` and the input properties: those that can be changed and are
+not outputs). Each row holds an object's values in edit boxes chosen by
+property type, header properties first, then class properties by name. An
+edited row shows ✓, which checks and saves every value of the row (invalid
+values get a light red background, values that cannot be checked until
+the model runs a light yellow one; all are saved), and ×, which cancels
+the edits. The model is written to its file when the page saves.
 
 Module editor API
 -----------------
@@ -306,9 +327,11 @@ implements `opens()`; an editor that can create new models implements
 | Name | Does |
 | ---- | ---- |
 | `Editor` | base class of module editors |
+| `DefaultEditor` | the editor of a module that has none (`arras.editor.default`, 16.37) |
 | `ENTRY_POINTS` | the entry point group, `arras.editors` |
-| `editors()` | the editors of the installed distributions, by module |
-| `get_editor(module)` | the editor of one module, or `None` |
+| `editors()` | the editors of the installed distributions (and default editors), by module |
+| `get_editor(module)` | the editor of one module (or its default editor), or `None` |
+| `installed_modules()` | the modules that installed distributions provide |
 | `model_modules(path)` | the modules a model file uses |
 | `editors_for(path)` | the editors that can open a model file |
 | `save_model(path, text, owns)` | write a model, keeping the objects of other modules (16.13) |
@@ -467,6 +490,10 @@ class Editor:
     exports its tabs, solvers, results, and issues with the page protocol
     (16.16); other editors' pages are shown as they are"""
 
+    default:bool = False
+    """Whether the editor is the default editor of a module that has no
+    editor of its own (`DefaultEditor`)"""
+
     def command(self, path:str, host:str, port:int, token:str) -> list[str]:
         """Command line that starts the editor server for one file
 
@@ -525,7 +552,45 @@ class Editor:
             "formats": list(self.formats), "templates": self.templates(), "embeds": bool(self.embeds)}
         if self.new_formats:
             result["new_formats"] = list(self.new_formats)
+        if self.default:
+            result["default"] = True
         return result
+
+class DefaultEditor(Editor):
+    """The editor of a module whose distribution provides none (decision 16.37)
+
+    The page server runs `arras.editor.default` for it: one tab for each
+    class the module publishes, and one row of edit boxes for each object
+    of the class (`UIDESIGN.md` item 19). `editors()` adds one for every
+    installed module (an `arras.modules` entry point) that has no
+    `arras.editors` entry point.
+
+    Arguments
+    ---------
+    - `module`: module name
+    """
+
+    formats = ("glm", "json")
+    embeds = True
+    default = True
+    """Whether the editor is the default editor (`False` for module editors)"""
+
+    def __init__(self, module:str):
+        self.module = module
+        self.title = f"{module} (default editor)"
+
+    def command(self, path:str, host:str, port:int, token:str) -> list[str]:
+        return [sys.executable, "-m", "arras.editor.default", self.module, path,
+            "--host", host, "--port", str(port), f"--token={token}"]
+
+    def opens(self, path:str) -> bool:
+        """A `glm` file, or a gridlabd `json` file (one with a `modules` section)"""
+        if os.path.splitext(path)[1].lower() != ".json":
+            return True
+        try:
+            return bool(model_modules(path))
+        except EditorError:
+            return False
 
 def _load(entry:importlib.metadata.EntryPoint) -> Editor:
     try:
@@ -542,8 +607,16 @@ def _load(entry:importlib.metadata.EntryPoint) -> Editor:
         raise EditorError(f"editor '{entry.name}' entry point '{entry.value}' edits module '{value.module}'")
     return value
 
-def get_editor(module:str) -> Editor|None:
-    """The editor that an installed distribution provides for `module`, or `None`
+def installed_modules() -> list[str]:
+    """The names of the modules that installed distributions provide
+    (`arras.modules` entry points), sorted"""
+    from arras.model import MODULE_ENTRY_POINTS # pylint: disable=import-outside-toplevel
+    return sorted({entry.name for entry in importlib.metadata.entry_points(group=MODULE_ENTRY_POINTS)})
+
+def get_editor(module:str, default:bool=True) -> Editor|None:
+    """The editor that an installed distribution provides for `module`, else
+    its `DefaultEditor` when an installed distribution provides the module
+    and `default` is true, else `None`
 
     Exceptions
     ----------
@@ -552,19 +625,28 @@ def get_editor(module:str) -> Editor|None:
     """
     for entry in importlib.metadata.entry_points(group=ENTRY_POINTS, name=module):
         return _load(entry)
-    return None
+    return DefaultEditor(module) if default and module in installed_modules() else None
 
-def editors() -> dict[str, Editor]:
+def editors(default:bool=True) -> dict[str, Editor]:
     """The editors of the installed distributions, by module name
 
-    Entry points that cannot be loaded are left out with a warning.
+    With `default`, every installed module (an `arras.modules` entry point)
+    whose distribution provides no editor gets a `DefaultEditor`.
+    Entry points that cannot be loaded are left out with a warning (their
+    module gets no default editor).
     """
     result = {}
+    failed = set()
     for entry in importlib.metadata.entry_points(group=ENTRY_POINTS):
         try:
             result.setdefault(entry.name, _load(entry))
         except EditorError as err:
+            failed.add(entry.name)
             _logger.warning("%s", err)
+    if default:
+        for module in installed_modules():
+            if module not in result and module not in failed:
+                result[module] = DefaultEditor(module)
     return dict(sorted(result.items()))
 
 _MODULE = re.compile(r'(?:^|(?<=[;{}]))\s*module\s+([A-Za-z_]\w*)\s*(?:@\s*"[^"\n]*"\s*)?[;{]', re.MULTILINE)
@@ -794,6 +876,6 @@ def remove_module(path:str, module:str, confirm:bool=False) -> dict[str, Any]:
     return _helper("arras.editor._modules", request, os.path.dirname(os.path.abspath(path)),
         SAVE_TIMEOUT, f"removing module '{module}' from '{path}'")
 
-__all__ = ["Editor", "EditorError", "ENTRY_POINTS", "PROTOCOL", "editors", "get_editor",
+__all__ = ["Editor", "DefaultEditor", "EditorError", "ENTRY_POINTS", "PROTOCOL", "editors", "get_editor", "installed_modules",
     "model_modules", "editors_for", "save_model", "module_info", "set_globals", "remove_module",
-    "cli", "project", "servers", "server"]
+    "cli", "project", "servers", "server", "default"]

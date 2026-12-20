@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Default editor · Arras Energy</title>
+<link rel="stylesheet" href="/static/default.css">
+</head>
+<body>
+<div id="bar" class="bar" role="toolbar" aria-label="Objects">
+  <label class="all" title="Check or uncheck every object of this class"><input type="checkbox" id="all" aria-label="Select all"></label>
+  <button id="new-btn" title="Add an object of this class">New</button>
+  <button id="delete-btn" title="Delete the checked objects (references to them are removed)">Delete</button>
+  <button id="import-btn" title="Read objects of this class from a CSV or JSON file: rows with a known name change that object, new names add objects">Import</button>
+  <button id="export-btn" title="Export the checked objects, or every object when none is checked, as CSV with the properties shown">Export</button>
+  <button id="check-btn" title="Check the values of the checked objects, or of every object when none is checked">Check</button>
+  <div class="dropdown" id="props-menu">
+    <button id="props-btn" aria-haspopup="true" title="Choose the header and class properties shown">Properties ▾</button>
+    <div class="panel" id="props-panel" hidden></div>
+  </div>
+  <span id="count" class="muted"></span>
+  <input type="file" id="import-file" accept=".csv,.json" hidden>
+</div>
+<div id="grid" class="grid"></div>
+<datalist id="object-names"></datalist>
+<div id="toast" class="toast" hidden></div>
+<script src="/static/default.js"></script>
+</body>
+</html>

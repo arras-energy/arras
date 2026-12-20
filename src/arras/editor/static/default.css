@@ -1,0 +1,68 @@
+/* Default module editor (arras.editor.default), in the palette of the Arras Energy page */
+:root {
+  --bg: #f4f5f2;
+  --panel: #ffffff;
+  --ink: #1d2321;
+  --muted: #69726e;
+  --line: #dde0db;
+  --accent: #1f6f5c;
+  --accent-ink: #ffffff;
+  --err: #b42318;
+  --sel: #e6f2ee;
+  --invalid: #fde2e2;
+  --unverifiable: #fff6cc;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font: 13px/1.45 var(--sans); color: var(--ink); background: var(--bg); display: flex; flex-direction: column; }
+button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 4px 10px; cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: .45; cursor: default; }
+input, select { font: inherit; border: 1px solid var(--line); border-radius: 4px; padding: 2px 5px; background: #fff; color: var(--ink); }
+input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.muted { color: var(--muted); }
+
+.bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.bar .all { display: inline-flex; align-items: center; padding: 0 4px; }
+.dropdown { position: relative; }
+.dropdown .panel, .multi .panel { position: absolute; z-index: 20; top: 100%; left: 0; margin-top: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,.12); padding: 8px; min-width: 240px; max-height: 70vh; overflow: auto; }
+.panel h4 { margin: 6px 0 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .4px; color: var(--muted); }
+.panel label { display: flex; gap: 6px; align-items: center; padding: 1px 2px; white-space: nowrap; }
+.panel .quick { display: flex; gap: 4px; margin-bottom: 4px; }
+.panel .quick button { padding: 1px 6px; font-size: 12px; }
+.panel .type { color: var(--muted); font-size: 11px; font-family: var(--mono); margin-left: auto; padding-left: 8px; }
+
+.grid { flex: 1; overflow: auto; }
+table { border-collapse: separate; border-spacing: 0; min-width: 100%; }
+th, td { border-bottom: 1px solid var(--line); padding: 2px 4px; text-align: left; vertical-align: middle; white-space: nowrap; }
+th { position: sticky; top: 0; z-index: 5; background: var(--bg); font-weight: 600; font-size: 12px; }
+th .unit { color: var(--muted); font-weight: 400; }
+th.header-prop, td.header-prop { background: #f9faf8; }
+td.sel, th.sel { width: 26px; text-align: center; position: sticky; left: 0; z-index: 4; background: inherit; }
+th.sel { z-index: 6; }
+tr { background: var(--panel); }
+tr.checked { background: var(--sel); }
+tr.edited { background: #f2f7ff; }
+tr.focus { box-shadow: inset 3px 0 0 var(--accent); }
+td.act { width: 64px; }
+td.act button { padding: 0 7px; margin-right: 2px; }
+td.act .ok { color: var(--accent); font-weight: 700; }
+td.act .cancel { color: var(--err); }
+td input, td select { width: 100%; min-width: 90px; }
+td input.int { min-width: 80px; }
+td input.num { font-family: var(--mono); }
+td.invalid input, td.invalid select, td.invalid .multi > button { background: var(--invalid); }
+td.unverifiable input, td.unverifiable select, td.unverifiable .multi > button { background: var(--unverifiable); }
+td input:disabled { background: transparent; border-color: transparent; color: var(--muted); }
+.multi { position: relative; }
+.multi > button { width: 100%; min-width: 90px; text-align: left; padding: 2px 5px; border-radius: 4px; font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.multi .panel { min-width: 170px; }
+.panel input[type=checkbox] { width: auto; min-width: 0; margin: 0; }
+.panel label { justify-content: flex-start; }
+.more { padding: 8px 12px; }
+.empty { padding: 24px; color: var(--muted); }
+.stopped { margin: 40px auto; max-width: 560px; text-align: center; }
+.toast { position: fixed; bottom: 14px; right: 14px; background: #1b2422; color: #e8ece9; padding: 8px 12px; border-radius: 6px; max-width: 60ch; z-index: 50; }
+.toast.error { background: var(--err); }

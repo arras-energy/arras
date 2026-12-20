@@ -97,9 +97,12 @@ class _Entry:
 
 @pytest.fixture(name="entries")
 def fixture_entries(monkeypatch):
-    """Replace the `arras.editors` entry points with stand-ins"""
+    """Replace the `arras.editors` entry points with stand-ins (and provide no
+    `arras.modules` entry points, so no module gets a default editor)"""
     table = []
     def entry_points(group=None, name=None):
+        if group == "arras.modules":
+            return []
         assert group == arras.editor.ENTRY_POINTS
         return [x for x in table if name in (None, x.name)]
     monkeypatch.setattr(importlib.metadata, "entry_points", entry_points)
