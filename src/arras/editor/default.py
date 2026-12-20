@@ -24,11 +24,11 @@ to satisfy:
      can be read again; the module is loaded when the model does not load
      it. A missing file starts an empty model.
 
-  2. The page exports one tab for each class that the module publishes,
-     in the order the module registered them (`ui`). Each tab lists the
-     objects of that class (not of the classes derived from it). A module
-     with more than five classes gets one tab, named for the class shown,
-     and a *Class* dropdown at the start of the top row chooses the class.
+  2. The page exports one tab, named for the module, with the number of
+     the module's objects (`ui`). A *Class* dropdown at the start of its
+     top row lists the classes that the module publishes, in the order
+     the module registered them, and chooses the class whose objects the
+     rows list (not those of the classes derived from it).
 
   3. The properties offered are the header properties (`HEADER`, without
      `id` and `class`) and the class properties whose access lets them be

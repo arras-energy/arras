@@ -222,10 +222,9 @@ Default editor
 A module whose installed distribution provides no `arras.editors` entry
 point is edited in the default editor (`DefaultEditor`, which runs
 `arras.editor.default`; decision 16.37, `UIDESIGN.md` item 19). It
-exports one tab for each class that the module publishes (for a module
-with more than five classes, one tab named for the class shown, which a
-*Class* dropdown in the top row chooses). Each tab has a
-top row with a *select all* check box, *New*, *Delete* (the checked
+exports one tab, named for the module. Its top row has a *Class*
+dropdown, which chooses the class whose objects are listed, a *select
+all* check box, *New*, *Delete* (the checked
 objects), *Import* (CSV or JSON), *Export* (CSV of the checked objects, or
 of all when none is checked), *Check* (the checked objects, or all), and
 *Properties ▾*, which chooses the header and class properties shown (by
@@ -564,9 +563,9 @@ class Editor:
 class DefaultEditor(Editor):
     """The editor of a module whose distribution provides none (decision 16.37)
 
-    The page server runs `arras.editor.default` for it: one tab for each
-    class the module publishes, and one row of edit boxes for each object
-    of the class (`UIDESIGN.md` item 19). `editors()` adds one for every
+    The page server runs `arras.editor.default` for it: one tab named for
+    the module, a *Class* dropdown, and one row of edit boxes for each
+    object of the class chosen (`UIDESIGN.md` item 19). `editors()` adds one for every
     installed module (an `arras.modules` entry point) that has no
     `arras.editors` entry point.
 
