@@ -6,6 +6,7 @@
 
 const PROTOCOL = 1;
 const PAGE = 200;  // rows rendered at a time
+const MAX_TABS = 5;  // more classes than this: one tab with a class dropdown (UIDESIGN.md item 19)
 const PARAMS = new URLSearchParams(location.search);
 const TOKEN = PARAMS.get("token") || "";
 const EMBED = (() => { try { return new URL(PARAMS.get("embed") || "").origin; } catch (_) { return null; } })();
@@ -62,12 +63,20 @@ async function api(path, data) {
 
 function setState(state) { S.state = state; send({ type: "state", ...state }); }
 function setIssues(issues) { S.issues = issues; send({ type: "issues", issues }); }
-function sendUi() {
-  send({ type: "ui", tabs: S.classes.map(c => ({ id: tabId(c.name), title: c.name, count: c.count,
-    tooltip: `Objects of class ${S.meta.module}.${c.name}` + (c.parent ? ` (parent class ${c.parent})` : "") })),
-    solvers: [], units: [], settings: false, agent: false });
+// One tab per class, or, for a module with more than MAX_TABS classes, one
+// tab named for the class shown, which the dropdown of the top row chooses
+const chooser = () => S.classes.length > MAX_TABS;
+const CLASS_TAB = "classes";
+function tabOf(c) {
+  return { id: chooser() ? CLASS_TAB : tabId(c.name), title: c.name, count: c.count,
+    tooltip: `Objects of class ${S.meta.module}.${c.name}` + (c.parent ? ` (parent class ${c.parent})` : "")
+      + (chooser() ? `; choose another of the ${S.classes.length} classes in the Class dropdown` : "") };
 }
-const tabId = (name) => `class-${name}`;
+function sendUi() {
+  const tabs = chooser() ? (cls() ? [tabOf(cls())] : []) : S.classes.map(tabOf);
+  send({ type: "ui", tabs, solvers: [], units: [], settings: false, agent: false });
+}
+const tabId = (name) => chooser() ? CLASS_TAB : `class-${name}`;
 const cls = () => S.classes.find(c => c.name === S.cls);
 
 // ---- properties shown --------------------------------------------------------
@@ -241,6 +250,7 @@ function rowOf(c, cols, o) {
 }
 
 function renderBar() {
+  renderChooser();
   const n = S.objects.length, k = S.checked.size;
   const all = $("#all");
   all.checked = n > 0 && k === n;
@@ -285,6 +295,16 @@ async function show(name) {
   if (!S.classes.some(c => c.name === name) || name === S.cls) return;
   S.cls = name; S.checked.clear(); S.shown = PAGE;
   await refresh();
+  if (chooser()) sendUi();  // the tab shows the class shown
+}
+
+// The class dropdown of the top row (more than MAX_TABS classes)
+function renderChooser() {
+  const sel = $("#class-select");
+  $("#class-pick").hidden = !chooser();
+  if (!chooser()) return;
+  sel.replaceChildren(...S.classes.map(c => h("option", { value: c.name }, `${c.name} (${c.count})`)));
+  sel.value = S.cls || "";
 }
 
 // ---- actions ---------------------------------------------------------------------
@@ -378,7 +398,7 @@ async function gotoIssue(g) {
 // Commands of the Arras Energy page
 async function onMessage(m) {
   switch (m.type) {
-    case "show": if (m.page && m.page.startsWith("class-")) await show(m.page.slice(6)); break;
+    case "show": if (m.page && m.page.startsWith("class-")) await show(m.page.slice(6)); break;  // "classes": the class shown
     case "undo": case "redo": {
       const r = await api(`/api/${m.type}`, {});
       if (r.done) { S.edits.clear(); await refresh({ counts: true }); }
@@ -411,6 +431,7 @@ async function init() {
     if (ev.source !== window.parent || ev.origin !== EMBED || !m || m.arras !== PROTOCOL) return;
     onMessage(m).catch(err => toast(err.message, true));
   });
+  $("#class-select").addEventListener("change", (e) => run(() => show(e.target.value)));
   $("#all").addEventListener("change", (e) => {
     S.checked = e.target.checked ? new Set(S.objects.map(o => o.name)) : new Set();
     renderGrid();

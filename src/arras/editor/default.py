@@ -26,7 +26,9 @@ to satisfy:
 
   2. The page exports one tab for each class that the module publishes,
      in the order the module registered them (`ui`). Each tab lists the
-     objects of that class (not of the classes derived from it).
+     objects of that class (not of the classes derived from it). A module
+     with more than five classes gets one tab, named for the class shown,
+     and a *Class* dropdown at the start of the top row chooses the class.
 
   3. The properties offered are the header properties (`HEADER`, without
      `id` and `class`) and the class properties whose access lets them be

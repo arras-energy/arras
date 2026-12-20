@@ -25,6 +25,9 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
 .muted { color: var(--muted); }
 
 .bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.bar .class-pick { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; padding-right: 6px; border-right: 1px solid var(--line); margin-right: 2px; }
+.bar .class-pick[hidden] { display: none; }
+.bar .class-pick select { font-weight: 400; }
 .bar .all { display: inline-flex; align-items: center; padding: 0 4px; }
 .dropdown { position: relative; }
 .dropdown .panel, .multi .panel { position: absolute; z-index: 20; top: 100%; left: 0; margin-top: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,.12); padding: 8px; min-width: 240px; max-height: 70vh; overflow: auto; }
