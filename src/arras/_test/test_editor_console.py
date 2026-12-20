@@ -1,8 +1,10 @@
 # pylint: disable=line-too-long
-"""Tests of the terminal commands of the page server (`arras.editor.console`, decision 16.34)"""
+"""Tests of the terminal commands of the page server (`arras.editor.console`, decisions 16.34, 16.36)"""
 # pylint: disable=missing-function-docstring,redefined-outer-name
 
+import os
 import queue
+import signal
 import threading
 import time
 
@@ -11,7 +13,7 @@ import pytest
 import arras.editor.cli
 import arras.editor.console
 import arras.editor.servers
-from arras.editor.console import Commands, Console
+from arras.editor.console import Commands, Console, fd_reader, shell_command
 from arras.editor.server import create_app
 
 class Page:
@@ -282,3 +284,84 @@ def test_no_input_option(monkeypatch):
     assert seen["console"] is False
     assert arras.editor.cli.main(["--no-browser"]) == 0
     assert seen["console"] is None # on when the terminal is one
+
+posix = pytest.mark.skipif(os.name == "nt", reason="POSIX shell")
+
+def shared(read):
+    """`read` marked as sharing the standard input with `shell`"""
+    read.shared = True
+    return read
+
+def test_help_lists_shell(commands):
+    out = Output()
+    assert not Console(commands, "url", read=lines(), write=out).execute("help")
+    assert "shell [ARGS ...]" in out.text()
+
+@posix
+def test_shell_command(monkeypatch):
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    assert shell_command() == ["/bin/bash"]
+    assert shell_command("ls | wc") == ["/bin/bash", "-c", "ls | wc"]
+    monkeypatch.delenv("SHELL")
+    assert shell_command("ls") == ["/bin/sh", "-c", "ls"]
+
+@posix
+def test_shell_runs_command(commands, tmp_path, monkeypatch):
+    monkeypatch.setenv("SHELL", "/bin/sh")
+    monkeypatch.setenv("ARRAS_SHELL_TEST", "from the server")
+    out = Output()
+    console = Console(commands, "url", read=lines(), write=out, root=str(tmp_path))
+    assert not console.execute('shell pwd > where.txt; echo "$ARRAS_SHELL_TEST" | tr a-z A-Z > env.txt')
+    assert (tmp_path / "where.txt").read_text().strip() == os.path.realpath(tmp_path)
+    assert (tmp_path / "env.txt").read_text().strip() == "FROM THE SERVER"
+    assert not out # status 0: nothing printed
+    assert console.shell("exit 3") == 3 and "command exited with status 3" in out[-1]
+    assert not console.execute('SHELL echo "unterminated') and "exited with status" in out[-1] # the shell's syntax error
+    assert console.shell("cat") == 0 # no shared input: the command reads none
+
+@posix
+def test_shell_interactive(commands, tmp_path, monkeypatch):
+    out = Output()
+    console = Console(commands, "url", read=lines(), write=out, root=str(tmp_path))
+    assert not console.execute("shell") and "needs a terminal input" in out[-1] # input not shared
+    monkeypatch.setenv("SHELL", "/bin/true")
+    console = Console(commands, "url", read=shared(lines()), write=out, root=str(tmp_path))
+    handler = signal.getsignal(signal.SIGINT)
+    assert console.shell() == 0 and "exit the shell to return" in out[-1]
+    assert signal.getsignal(signal.SIGINT) is handler # restored
+    monkeypatch.setenv("SHELL", "/bin/false")
+    assert console.shell() == 1 and "shell exited with status 1" in out[-1]
+    monkeypatch.setenv("SHELL", str(tmp_path / "no-such-shell"))
+    assert console.shell() is None and "cannot run" in out[-1]
+
+@posix
+def test_run_shell_then_quit(commands, tmp_path, monkeypatch):
+    monkeypatch.setenv("SHELL", "/bin/sh")
+    console = Console(commands, "url", read=lines("shell touch made", "quit"), write=Output(), root=str(tmp_path))
+    assert console.run(threading.Event()) == "quit"
+    assert (tmp_path / "made").exists()
+
+@posix
+def test_fd_reader():
+    rd, wr = os.pipe()
+    try:
+        read = fd_reader(rd)
+        assert read.shared
+        with pytest.raises(queue.Empty):
+            read(0.01)
+        os.write(wr, b"left\n")
+        assert os.read(rd, 100) == b"left\n" # not read between calls: a shell gets it
+        os.write(wr, b"one\r\ntwo\npar")
+        assert read(0.1) == "one" and read(0.1) == "two"
+        with pytest.raises(queue.Empty):
+            read(0.01) # a partial line waits
+        os.write(wr, "tial \u00e9\n".encode())
+        assert read(0.1) == "partial \u00e9"
+        os.write(wr, b"last")
+        os.close(wr)
+        wr = None
+        assert read(0.1) == "last" and read(0.1) is None
+    finally:
+        os.close(rd)
+        if wr is not None:
+            os.close(wr)
