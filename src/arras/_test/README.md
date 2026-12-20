@@ -512,3 +512,29 @@ and series that do not fit the model (the case tests are skipped when
 separate Python process; the tests take a few seconds.
 
 	pytest src/arras/_test/test_editor_qsts.py
+
+test_editor_default.py
+----------------------
+
+Tests of the default module editor (`arras.editor.DefaultEditor` and
+`arras.editor.default`, decision 16.37; #163), with a stand-in module
+`demo` whose classes are registered in the test: `DefaultEditor` (command,
+`opens()` of GLM and gridlabd JSON files, `to_dict()`), the default editors
+that `editors()` and `get_editor()` add for installed modules without an
+editor (and keep a module's own editor), `editors_for()`; the `Session`
+classes (header properties first, class properties by name, input,
+output, read-only, and hidden properties, required flags, defaults), the
+statuses of accepted values (valid, invalid, and unverifiable values of
+every edit box type, all stored), object references and parent loops,
+renames and names that cannot be used, *Check* and the issues, *Delete*
+with references, *Undo* and *Redo*, *Import* of CSV, JSON, and gridlabd
+JSON and *Export* to CSV, saving and reading back a model with an invalid
+value, and the confirmation that saving over comments or macros needs; the
+HTTP routes and the token; the editor process started by
+`EditorServers` for the `fakemod` distribution of `conftest.py`; and an
+active model of another format: `/api/editor/open` answering 409 with
+`convert`, the conversion route's errors, and the conversion of the
+`examples/pypower/case14.py` case (skipped when `arras-pypower` is not
+installed).
+
+	pytest src/arras/_test/test_editor_default.py

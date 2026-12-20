@@ -4,7 +4,8 @@ Run as `python -m arras.editor._modules` by `arras.editor.module_info()`,
 `set_globals()`, and `remove_module()`, in a separate process so that the
 model's classes and modules stay out of the page server's process (as
 `arras.editor._save` does, decision 16.13). Reads one JSON object on stdin
-with `action` (`info`, `globals`, or `remove`), `path`, and `module`, and
+with `action` (`info`, `globals`, `remove`, or `convert`), `path`, and
+`module` (`convert`: `target` and `globals`), and
 prints one JSON object (with `error` set when the model cannot be read,
 changed, or written). The module name `arras` (`CORE`) means the globals
 that are not a module's (`clock`, `starttime`, ...), which every model has.
@@ -151,6 +152,33 @@ def remove(path:str, module:str, confirm:bool) -> dict:
         return {"error": f"cannot write '{path}': {err}"}
     return {"objects": doomed, "uses": uses, "removed": True, "error": None}
 
+def convert(path:str, target:str, overrides:dict) -> dict:
+    """@private Write the model at `path` (any format `arras.model` reads) to
+    the GLM file `target`, with the globals `overrides` (`{module: {name:
+    value}}`) set"""
+    # pylint: disable=import-outside-toplevel
+    import os
+    from arras.model import Model
+    from arras.exceptions import ArrasException
+    try:
+        model = Model(path)
+    except (ArrasException, OSError) as err:
+        return {"error": f"cannot read '{os.path.basename(path)}': {err}"}
+    for module, values in (overrides or {}).items():
+        error = apply_values(model, module, values or {})
+        if error:
+            return {"error": error}
+    temp = target + ".tmp.glm"
+    try:
+        model.write(temp)
+        os.replace(temp, target)
+    except (ArrasException, OSError) as err:
+        return {"error": f"cannot write '{os.path.basename(target)}': {err}"}
+    finally:
+        if os.path.exists(temp):
+            os.remove(temp)
+    return {"objects": len(model.objects), "error": None}
+
 def main(request:dict) -> dict:
     """@private Do the request's action"""
     action = request.get("action")
@@ -160,6 +188,8 @@ def main(request:dict) -> dict:
         return set_globals(request["path"], request["module"], request.get("values") or {})
     if action == "remove":
         return remove(request["path"], request["module"], bool(request.get("confirm")))
+    if action == "convert":
+        return convert(request["path"], request["target"], request.get("globals") or {})
     return {"error": f"unknown action '{action}'"}
 
 if __name__ == "__main__":

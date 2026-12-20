@@ -317,3 +317,8 @@ pre.log { font-family: var(--mono); font-size: 12px; background: var(--panel); b
 .splash-buttons button { background: transparent; color: var(--bar-ink); border-color: #3a4542; }
 @keyframes splash-sweep { 0% { transform: translateX(-100%); } 100% { transform: translateX(340%); } }
 @media (prefers-reduced-motion: reduce) { .splash { transition: none; } .splash-bar.indeterminate > span { animation: none; width: 100%; opacity: .5; } }
+
+/* the default editor's notice for a model it cannot edit (decision 16.37) */
+.convert-frame { flex: 1; padding: 24px 28px; background: var(--panel); overflow: auto; }
+.convert-frame h2 { margin: 0 0 8px; font-size: 16px; }
+.convert-frame p { max-width: 80ch; }

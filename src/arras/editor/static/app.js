@@ -77,7 +77,7 @@ async function api(path, body, form) {
   const res = await fetch(path, opts);
   let data = {};
   try { data = await res.json(); } catch (e) { /* not JSON */ }
-  if (!res.ok) throw new Error(data.error || `${res.status} ${res.statusText}`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `${res.status} ${res.statusText}`), { data, status: res.status });
   return data;
 }
 
@@ -310,7 +310,12 @@ function settingsMessage() {
 // `ui`, or when the frame of an editor with its own page has loaded.
 async function openFrame(module, { activate = true } = {}) {
   const p = S.project;
-  const res = await api("/api/editor/open", { project: p.name, module, parent: location.origin });
+  let res;
+  try { res = await api("/api/editor/open", { project: p.name, module, parent: location.origin }); }
+  catch (err) {
+    if (!err.data || !err.data.convert) throw err;
+    return convertFrame(p, module, err.data, activate);
+  }
   if (!S.project || S.project.name !== p.name) throw new Error(`project ${p.name} is no longer open`);
   const key = frameKey(p.name, res.file, module);
   let frame = S.frames.get(key);
@@ -321,6 +326,54 @@ async function openFrame(module, { activate = true } = {}) {
       embeds: res.embeds, ui: null, state: null, results: null, issues: [], height: 0 };
     frame.loaded = new Promise((resolve) => { frame.markLoaded = resolve; });
     if (!res.embeds) el.addEventListener("load", () => frame.markLoaded(true), { once: true });
+    el.hidden = !activate;
+    S.frames.set(key, frame);
+    $("#frames").append(el);
+  }
+  if (activate) S.active = key;
+  return frame;
+}
+
+// The default editor edits .glm and .json models only (decision 16.37): for
+// an active model of another format (e.g. a PYPOWER .py case), its "frame"
+// is a notice with a button that converts the model to models/STEM.glm,
+// which becomes the active model
+function convertFrame(p, module, info, activate) {
+  const { file, target, exists } = info.convert;
+  const key = frameKey(p.name, file, module);
+  let frame = S.frames.get(key);
+  if (!frame) {
+    const go = async (btn) => {
+      if (!confirm(`Convert models/${file} to models/${target} and make it the active model?\n\n`
+        + `Every object that arras.model reads from ${file} is written to ${target}. Data that it does not read from the case `
+        + `(for example Arras PyPower's time series, costs, and geodata) is not in ${target}. ${file} is kept unchanged.`
+        + (exists ? `\n\nmodels/${target} exists and will be replaced.` : ""))) return;
+      if (dirtyFrames().length && !(await saveAll())) return;
+      btn.disabled = true;
+      progress(`Converting models/${file} to models/${target}`);
+      try {
+        const r = await api(projectApi("/models/convert"), { file, overwrite: !!exists });
+        S.project = r.project;
+        progress(`Converted models/${file} to models/${target} (${r.objects} objects)`, { status: "done" });
+        await reloadEditors();
+      } catch (err) {
+        btn.disabled = false;
+        progress(`Conversion failed: ${err.message}`, { status: "error" });
+        toast(err.message, true);
+      }
+    };
+    const btn = h("button", { class: "primary", onclick: () => go(btn) }, `Convert to ${target}`);
+    const el = h("div", { class: "editor-frame convert-frame" },
+      h("h2", {}, info.title),
+      h("p", {}, `${info.error}. Objects of module ${module} need a .glm or .json model.`),
+      h("p", {}, btn),
+      h("p", { class: "muted" }, `The conversion writes models/${target} with every object that arras.model reads from models/${file} `
+        + `and makes it the project's active model; ${file} is kept. Data that arras.model does not read from the case `
+        + `(for example Arras PyPower's time series, costs, and geodata) is not in ${target}.`
+        + (exists ? ` models/${target} exists and is replaced.` : "")));
+    frame = { key, el, origin: null, project: p.name, file, module, title: info.title, embeds: false, ui: null,
+      state: null, results: null, issues: [], height: 0, ready: true, notice: true };
+    frame.loaded = Promise.resolve(true);
     el.hidden = !activate;
     S.frames.set(key, frame);
     $("#frames").append(el);
@@ -558,7 +611,8 @@ async function activateModule(module, { quiet = false } = {}) {
     render();
     if (fresh) {
       const ok = await frameLoaded(frame);
-      progress(ok ? `${row.title} loaded: done` : `${row.title} did not finish loading`, { status: ok ? "done" : "error" });
+      if (frame.notice) progress(`${row.title}: the active model must be converted to GLM`, { status: "error" });
+      else progress(ok ? `${row.title} loaded: done` : `${row.title} did not finish loading`, { status: ok ? "done" : "error" });
     }
   } catch (err) {
     S.active = null;
