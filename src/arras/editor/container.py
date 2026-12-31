@@ -13,7 +13,9 @@ distributions are in the image.
   1. checks that the `docker` command is on the `PATH`;
   2. pulls the image (`docker pull`), unless `pull` is false, so the
      latest image is used;
-  3. creates the projects folder on the host if it is missing;
+  3. creates the projects folder on the host if it is missing, and
+     unpacks a project archive (`arras --docker FILE.zip`) into it, since
+     the container cannot read the file (decision 16.38);
   4. runs the container in the foreground (`docker_command()`), with:
      - the host projects folder mounted on `CONTAINER_ROOT`;
      - the host user's numeric user and group IDs (Linux and macOS), so
@@ -173,7 +175,7 @@ def wait_for_server(port:int, token:str, proc:subprocess.Popen|None=None, timeou
         time.sleep(0.5)
     return False
 
-def run(root:str, port:int, project:str|None=None, browser:bool=True, remote:str|None=None, # pylint: disable=too-many-arguments,too-many-positional-arguments
+def run(root:str, port:int, project:str|None=None, browser:bool=True, remote:str|None=None, # pylint: disable=too-many-locals,too-many-arguments,too-many-positional-arguments
         image:str|None=None, pull:bool=True, debug:bool=False) -> int:
     """Run the Arras Energy page server in a container and open the page
     (`arras --docker`; see the module documentation for the steps)
@@ -183,7 +185,8 @@ def run(root:str, port:int, project:str|None=None, browser:bool=True, remote:str
     - `root`: host projects folder (created when missing)
     - `port`: page port; the `EDITOR_PORT_COUNT` ports after it are
       published for module editor servers
-    - `project`: project, or URL of a project, to open
+    - `project`: project, URL of a project, or project archive (a `.zip`
+      file on the host), to open
     - `browser`: open the page in a web browser
     - `remote`: `--remote` value: `None` (local browsers only) or `"any"`
       (publish on every interface); a mask is refused
@@ -200,7 +203,9 @@ def run(root:str, port:int, project:str|None=None, browser:bool=True, remote:str
     - `ContainerError`: `docker` is not found, `remote` is a mask, the
       ports are out of range or the page port is in use, or the image
       cannot be pulled
+    - `ValueError`: the project archive cannot be unpacked
     """
+    from arras.editor.cli import is_archive_file, open_archive # pylint: disable=import-outside-toplevel,cyclic-import
     if remote not in (None, "", "any"):
         raise ContainerError(f"--docker does not accept a --remote mask ('{remote}'): Docker's port forwarding can hide the "
             "client address; use --docker --remote to accept any address, or run arras without --docker")
@@ -218,6 +223,8 @@ def run(root:str, port:int, project:str|None=None, browser:bool=True, remote:str
             raise ContainerError(f"cannot pull {image}; use --no-pull to run the image already on this machine")
     root = os.path.abspath(os.path.expanduser(root))
     os.makedirs(root, exist_ok=True)
+    if project and is_archive_file(project): # 16.38
+        project = open_archive(project, root)
     token = secrets.token_urlsafe(16)
     cmd = docker_command(root, port, image=image, project=project, remote=remote is not None, debug=debug, user=host_user())
     cmd[0] = docker

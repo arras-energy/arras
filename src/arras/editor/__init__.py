@@ -26,8 +26,12 @@ Options
 
   - `PROJECT`, `-P|--project PROJECT`: project to open (must exist), or
     the `http` or `https` URL of a project to download into the projects
-    folder and open (`arras.editor.project.Workspace.download()`). An
-    existing file or a `.glm` or `.json` file name in place of `PROJECT`
+    folder and open (`arras.editor.project.Workspace.download()`), or a
+    project archive (a `.zip` file, such as one that *Archive* writes) to
+    unpack into a new project of the projects folder and open
+    (decision 16.38). That project is named for the file; when a project
+    of that name exists, it is not replaced and the command fails. Any
+    other existing file or a `.glm` or `.json` file name in place of `PROJECT`
     is refused; give `PROJECT` or `-P`, not both
 
   - `-r|--root ROOT`: projects folder (default `~/arras-projects`, or the

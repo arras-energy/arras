@@ -1,13 +1,18 @@
 """Tests of project archives (decision 16.33): `Project.archive()`,
-`Workspace.unarchive()`, and their page server API (fast, no network)"""
+`Workspace.unarchive()`, and their page server API, and of `arras FILE.zip`
+(decision 16.38) (fast, no network beyond this machine)"""
 # pylint: disable=missing-function-docstring,line-too-long
 
 import io
 import os
+import threading
 import zipfile
 
 import pytest
+from werkzeug.serving import make_server
 
+import arras.editor.container
+from arras.editor import cli
 from arras.editor.project import Workspace, ProjectError, RECORD
 from arras.editor.server import create_app, token_cookie
 from arras.editor.servers import EditorServers
@@ -133,3 +138,104 @@ def test_api_archive_upload(tmp_path):
         assert client.post("/api/projects/upload", data={"file": (io.BytesIO(data), "s1.zip")}).status_code == 403
     finally:
         servers.stop_all()
+
+@pytest.fixture(name="archive")
+def fixture_archive(tmp_path):
+    """An archive of project `study`, outside the projects folder"""
+    project = Workspace(str(tmp_path / "source")).create("study", "a study")
+    project.write("models", "ieee13.glm", MODEL.encode())
+    path = str(tmp_path / "study.zip")
+    project.archive(path)
+    return path
+
+@pytest.fixture(name="server")
+def fixture_server(tmp_path):
+    """A running page server: its base URL, `running_server()` result, and workspace"""
+    servers, token = EditorServers(), "t" * 32
+    app = create_app(str(tmp_path / "served"), servers=servers, token=token)
+    server = make_server("127.0.0.1", 0, app, threaded=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    workspace = app.config["WORKSPACE"]
+    yield f"http://127.0.0.1:{server.server_port}/", {"token": token, "root": workspace.root}, workspace
+    server.shutdown()
+    thread.join(5)
+    server.server_close()
+    servers.stop_all()
+
+def test_is_archive_file(archive, tmp_path, monkeypatch):
+    assert cli.is_archive_file(archive) and not cli.is_model_file(archive)
+    assert cli.is_archive_file(str(tmp_path / "missing.zip")) # a path is not a project name
+    assert not cli.is_archive_file("https://example.com/study.zip")
+    assert not cli.is_archive_file("study") and not cli.is_archive_file(str(tmp_path / "m.glm"))
+    monkeypatch.chdir(tmp_path / "source")
+    assert not cli.is_archive_file("study.zip") # no such file here: a project name
+    monkeypatch.chdir(tmp_path)
+    assert cli.is_archive_file("study.zip")
+
+def test_open_archive(ws, archive, capsys):
+    assert cli.open_archive(archive, ws.root) == "study"
+    project = ws.get("study")
+    assert listing(project)["models"] == ["ieee13.glm"] and project.record["description"] == "a study"
+    assert f"project study in {ws.root} is from {archive}" in capsys.readouterr().out
+    project.write("data", "new.csv", b"1")
+    with pytest.raises(ValueError, match="already exists.*use arras study;"):
+        cli.open_archive(archive, ws.root)
+    assert listing(ws.get("study"))["data"] == ["new.csv"] # not replaced
+
+def test_open_archive_running_server(server, archive, tmp_path):
+    base, meta, workspace = server
+    unused = str(tmp_path / "unused")
+    assert cli.open_archive(archive, unused, base, meta) == "study"
+    assert listing(workspace.get("study"))["models"] == ["ieee13.glm"] and not os.path.exists(unused)
+    with pytest.raises(ValueError, match="already exists.*use arras study;"):
+        cli.open_archive(archive, unused, base, meta)
+    odd = str(tmp_path / "\u00e9t\u00fcde 2.zip")
+    os.rename(archive, odd)
+    assert cli.open_archive(odd, unused, base, meta) == Workspace(unused).unarchive(odd).name
+    with pytest.raises(ValueError, match="cannot open the project archive"):
+        cli.open_archive(odd, unused, "http://127.0.0.1:1/", meta) # no server there
+
+def test_open_archive_refused(ws, server, tmp_path):
+    base, meta, workspace = server
+    with pytest.raises(ValueError, match="not found"):
+        cli.open_archive(str(tmp_path / "missing.zip"), ws.root)
+    path = tmp_path / "bad.zip"
+    path.write_bytes(b"not a zip")
+    with pytest.raises(ValueError, match="is not a zip archive"):
+        cli.open_archive(str(path), ws.root)
+    path.write_bytes(zip_bytes({"../evil.glm": MODEL}))
+    for args in ((ws.root,), (ws.root, base, meta)):
+        with pytest.raises(ValueError, match="not safe"):
+            cli.open_archive(str(path), *args)
+    assert os.listdir(ws.root) == [] and os.listdir(workspace.root) == []
+
+@pytest.mark.parametrize("option", [[], ["-P"]])
+def test_cli_archive(server, archive, monkeypatch, capsys, option):
+    """`arras FILE.zip` and `arras -P FILE.zip` open the page on the new project"""
+    base, meta, workspace = server
+    opened = []
+    monkeypatch.setattr(cli, "running_server", lambda host, port: meta)
+    monkeypatch.setattr(cli.webbrowser, "open", opened.append)
+    args = [*option, archive, "-p", base.rstrip("/").rsplit(":", 1)[1]]
+    assert cli.main(args) == 0
+    assert opened[0].endswith("#study") and workspace.get("study")
+    capsys.readouterr()
+    assert cli.main(args) == 1
+    assert "already exists" in capsys.readouterr().err and len(opened) == 1
+
+def test_docker_archive(ws, archive, monkeypatch):
+    """`arras --docker FILE.zip` unpacks the archive on the host and gives the
+    container the project name"""
+    class Started(Exception):
+        """Raised in place of running docker"""
+    commands = []
+    def popen(cmd, env): # pylint: disable=unused-argument
+        commands.append(cmd)
+        raise Started()
+    monkeypatch.setattr(arras.editor.container.shutil, "which", lambda name: "/usr/bin/docker")
+    monkeypatch.setattr(arras.editor.container, "port_free", lambda port: True)
+    monkeypatch.setattr(arras.editor.container.subprocess, "Popen", popen)
+    with pytest.raises(Started):
+        arras.editor.container.run(ws.root, 8070, archive, pull=False)
+    assert commands[0][-2:] == ["--project", "study"] and ws.get("study")
