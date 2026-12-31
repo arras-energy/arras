@@ -49,7 +49,8 @@ file of the project folder and its subfolders, without hidden files and
 folders or symbolic links. `Workspace.unarchive(archive, name)` creates a
 project from a zip archive by the rules of `download()` below (rules 2, 3,
 and 5); the name defaults to the archive's file name without `.zip`. The
-page's *Archive* button and *Open ▾ → Archive…* item use them.
+page's *Archive* button and *Open ▾ → Archive…* item use them, and
+`arras FILE.zip` calls `unarchive()` (decision 16.38).
 
 Projects and files from URLs
 ----------------------------

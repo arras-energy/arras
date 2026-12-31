@@ -11,6 +11,7 @@ Examples
     arras ieee13
     arras https://github.com/OWNER/REPO/tree/main/ieee13
     arras -P ieee13
+    arras ~/Downloads/ieee13.zip
     arras --root ~/studies -p 8070 --no-browser
     arras --remote
     arras --remote 192.168.1.0/24,10.0.0.5
@@ -29,13 +30,20 @@ instead of starting another server. Module editors open only in the page
 
 `arras PROJECT` opens project `PROJECT`, as `-P PROJECT` does (decision
 16.29); an argument that is an existing file or a `.glm` or `.json` file
-name (and not a URL) is taken for a model file and refused, as above.
+name (and not a URL or a `.zip` file) is taken for a model file and
+refused, as above.
 `PROJECT` and `-P` together are refused.
 
 `-P URL` (or `arras URL`) downloads the project at an `http` or `https` URL into the
 projects folder (of the running server, if there is one) and opens it
 (`arras.editor.project.Workspace.download()`, decision 16.27); when a
 project downloaded from the same URL is already there, it opens that one.
+
+`-P FILE.zip` (or `arras FILE.zip`) unpacks a project archive into a new
+project of the projects folder (of the running server, if there is one)
+and opens it (`open_archive()`, decision 16.38). The project is named for
+the file; an existing project of that name is not replaced, and the
+command fails.
 
 `--remote [MASK]` lets browsers on other machines open the page (decision
 16.30): the server listens on every interface (`--host` defaults to
@@ -72,6 +80,7 @@ import sys
 import json
 import socket
 import secrets
+import zipfile
 import argparse
 import logging
 import threading
@@ -209,6 +218,82 @@ def download_project(url:str, root:str, base:str, meta:dict|None) -> str:
     print(f"arras: project {name} in {meta['root']} is from {url}")
     return name
 
+def is_archive_file(arg:str) -> bool:
+    """Whether the project argument of `arras` names a project archive to
+    unpack (16.38), rather than a project (16.29)
+
+    Arguments
+    ---------
+    - `arg`: the argument (`PROJECT` or the value of `-P`)
+
+    Returns
+    -------
+    - `bool`: `True` when `arg` is not an `http` or `https` URL, ends in
+      `.zip`, and is an existing file or has a folder part (which project
+      names cannot have)
+    """
+    if arras.urls.is_url(arg) or not arg.lower().endswith(".zip"):
+        return False
+    return os.path.isfile(arg) or os.path.basename(arg) != arg
+
+def _multipart(file:str) -> tuple[bytes, str]:
+    """Body and content type of a `multipart/form-data` request with the
+    form field `file` holding the file at path `file`"""
+    boundary = secrets.token_hex(16)
+    name = os.path.basename(file)
+    for char, code in (('"', "%22"), ("\r", "%0D"), ("\n", "%0A")): # as browsers do
+        name = name.replace(char, code)
+    with open(file, "rb") as fh:
+        data = fh.read()
+    head = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
+        "Content-Type: application/zip\r\n\r\n").encode("utf-8", "replace")
+    return head + data + f"\r\n--{boundary}--\r\n".encode(), f"multipart/form-data; boundary={boundary}"
+
+def open_archive(file:str, root:str, base:str="", meta:dict|None=None) -> str: # pylint: disable=too-many-locals
+    """Unpack the project archive `file` into a new project and return its
+    name (16.38): through the running server at `base` when `meta` (its
+    `running_server()`) is given, else into `root`
+
+    The project is named for the file without `.zip`
+    (`arras.editor.project.Workspace.unarchive()`, 16.33).
+
+    Exceptions
+    ----------
+    - `ValueError`: `file` is not found, is not a zip archive, or is
+      refused (unsafe or too large), or a project of that name exists
+    """
+    # pylint: disable=import-outside-toplevel
+    from arras.editor.project import Workspace, ProjectError, safe_name
+    if not os.path.isfile(file):
+        raise ValueError(f"project archive '{file}' not found")
+    if not zipfile.is_zipfile(file): # before it is sent to a server
+        raise ValueError(f"'{file}' is not a zip archive")
+    try:
+        if meta is None:
+            project = Workspace(root).unarchive(file)
+            name, folder = project.name, os.path.dirname(project.path)
+        else:
+            body, content_type = _multipart(file)
+            request = urllib.request.Request(base + "api/projects/upload"
+                + f"?token={urllib.parse.quote(meta['token'] or '')}",
+                data=body, headers={"X-Arras": "1", "Content-Type": content_type})
+            with urllib.request.urlopen(request, timeout=arras.urls.timeout() * 2) as res:
+                name, folder = json.load(res)["name"], meta["root"]
+    except (ProjectError, OSError, zipfile.BadZipFile) as err:
+        message = str(err)
+        if isinstance(err, urllib.error.HTTPError):
+            try:
+                message = json.load(err).get("error") or message
+            except ValueError:
+                pass
+        if "already exists" in message:
+            name = safe_name(os.path.splitext(os.path.basename(file))[0])
+            message += (f"; to open that project, use arras {name}; to unpack the archive as another "
+                "project, rename the file")
+        raise ValueError(f"cannot open the project archive '{file}': {message}") from err
+    print(f"arras: project {name} in {folder} is from {file}")
+    return name
+
 def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|None=None, # pylint: disable=too-many-locals,too-many-statements,too-many-arguments,too-many-positional-arguments,too-many-branches
         browser:bool=True, remote:str|None=None, console:bool|None=None) -> int:
     """Open the Arras Energy page on the server at `host`:`port`, starting
@@ -219,7 +304,8 @@ def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|Non
     - `root`: projects folder (used only when a server is started)
     - `host`, `port`: server interface and port
     - `project`: project to open (must exist), or the URL of a project to
-      download and open (`download_project()`)
+      download and open (`download_project()`), or a project archive to
+      unpack and open (`open_archive()`)
     - `browser`: open the page in a web browser
     - `remote`: client address mask of `--remote`
       (`arras.editor.server.parse_mask()`; `"any"` or `""`: every address),
@@ -234,7 +320,8 @@ def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|Non
 
     Exceptions
     ----------
-    - `ValueError`, `ProjectError`: unknown `project`
+    - `ValueError`, `ProjectError`: unknown `project`, or one that cannot
+      be downloaded or unpacked
     - `ValueError`: `remote` is not a valid mask, or `remote` is given with
       a loopback `host`
     - `OSError`: the port is in use by something other than an Arras Energy server
@@ -250,6 +337,8 @@ def serve(root:str, host:str="127.0.0.1", port:int=DEFAULT_PORT, project:str|Non
     meta = running_server(host, port)
     if project and arras.urls.is_url(project):
         project = download_project(project, root, base, meta)
+    elif project and is_archive_file(project): # 16.38
+        project = open_archive(project, root, base, meta)
     page = f"#{urllib.parse.quote(project)}" if project else ""
     if meta:
         url = f"{base}?token={urllib.parse.quote(meta['token'])}{page}"
@@ -395,10 +484,11 @@ def is_model_file(arg:str) -> bool:
 
     Returns
     -------
-    - `bool`: `True` when `arg` is not an `http` or `https` URL and is an
-      existing file or a file name ending in `.glm` or `.json`
+    - `bool`: `True` when `arg` is not an `http` or `https` URL or a
+      project archive (`is_archive_file()`) and is an existing file or a
+      file name ending in `.glm` or `.json`
     """
-    if arras.urls.is_url(arg):
+    if arras.urls.is_url(arg) or is_archive_file(arg):
         return False
     return os.path.isfile(arg) or os.path.splitext(arg)[1][1:].lower() in MODEL_FORMATS
 
@@ -425,8 +515,10 @@ def main(argv:list[str]|None=None) -> int:
             "https://arras-energy.github.io/arras/arras.html). See "
             "https://arras-energy.github.io/arras/arras/editor.html for full documentation.")
     parser.add_argument("name", nargs="?", metavar="PROJECT",
-        help="project to open, or the URL of a project to download and open (same as -P)")
-    parser.add_argument("-P", "--project", help="project to open, or the URL of a project to download and open")
+        help="project to open, the URL of a project to download and open, or a project ZIP file "
+            "to unpack into the projects folder and open (same as -P)")
+    parser.add_argument("-P", "--project",
+        help="project to open, the URL of a project to download and open, or a project ZIP file to unpack and open")
     parser.add_argument("-r", "--root", default=DEFAULT_ROOT,
         help=f"projects folder (default {DEFAULT_ROOT}; set ARRAS_PROJECTS to change)")
     parser.add_argument("-p", "--port", type=int,
